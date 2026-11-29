@@ -1,4 +1,4 @@
-"""The attract loop's 2D screens: the title pictures, their texts and the text colours.
+"""The attract loop's 2D screens: the title pictures and their texts.
 
 - `screens/title.png`, `screens/title_enbu.png`: the 368 × 480 title picture of `title.ovl`
   (archive `0x800EC570`) and the red-lightning variant `enbu.ovl` shows after the
@@ -9,9 +9,7 @@
   Android's adaptive layers `icon_foreground.png` (the logo inside the 66 % safe zone the launcher
   never masks), `icon_background.png` (black) and `icon_monochrome.png` (the logo's bright parts);
 - `screens/screens.json`: the texts (format escapes removed; the font's `@` is ©) with their
-  colour, font and position on the 368 × 480 screen, and the text colours: per font and
-  colour index the palette's top, bottom and outline entries (the glyphs shade from entry 1
-  to entry 10 over an entry-11 outline).
+  colour, font and position on the 368 × 480 screen (the glyphs are `hud.py`'s sheets).
 """
 
 from __future__ import annotations
@@ -37,11 +35,6 @@ OPTIONS_STRIPS = 9                 # title.ovl's archive: the options backdrop's
 PAD_ARCHIVE = 0x800D5384           # title.ovl: the key configuration's pad pictures (digital, analog)
 LOGO_AT = (0x97, 0x184)
 ICON_CROP = (28, 44, 312)          # the title picture's logo: x, y and side of the square
-FONT_TABLE = 0x80021FD0            # 16 bytes per font; +0xE CLUT offset
-FONTS = 3
-COLOURS = 16
-TEXT_CLUT_X, TEXT_CLUT_Y = 256, 504
-GRADIENT_TOP, GRADIENT_BOTTOM, OUTLINE = 1, 10, 11
 PRESENTS = 0x80022678
 START_PROMPTS = 0x80022328         # 4 × (string, half width): no pad, P1, P2, both
 COPYRIGHT = (0x800B9378, 0x800B93A0)   # title.ovl
@@ -105,24 +98,6 @@ def _text(raw: str) -> str:
     return "".join(out)
 
 
-def _colours(disc: Disc) -> list[list[list[list[int]]]]:
-    words = disc.system_vram().words
-
-    def colour(x: int, y: int) -> list[int]:
-        return [int(c) for c in rgba(words[y, x:x + 1])[0][:3]]
-
-    fonts = []
-    for font in range(FONTS):
-        offset = disc.exe_u8(FONT_TABLE + 16 * font + 0xE, 1)[0]
-        palette = []
-        for c in range(COLOURS):
-            v = c + offset
-            x, y = TEXT_CLUT_X + 16 * (v & 15), TEXT_CLUT_Y + (v >> 4)
-            palette.append([colour(x + GRADIENT_TOP, y), colour(x + GRADIENT_BOTTOM, y), colour(x + OUTLINE, y)])
-        fonts.append(palette)
-    return fonts
-
-
 def convert(disc: Disc, out: Output) -> None:
     for name, block, archive in (("", "title", TITLE_ARCHIVE), ("_enbu", "enbu", ENBU_ARCHIVE)):
         members = overlay_images.archive_members(*disc.source(block, archive))
@@ -147,14 +122,10 @@ def convert(disc: Disc, out: Output) -> None:
     presents = _text(disc.exe_text(PRESENTS))
     first = presents.index(" ") + 1
     out.write_json("screens/screens.json", {
-        "screen": [SCREEN_W, SCREEN_H],
         "presents": {"font": 0, "at": list(PRESENTS_AT),
                      "parts": [{"text": presents[:first], "colour": 2}, {"text": presents[first:], "colour": 6}]},
         "start_prompts": {"font": 0, "colour": 5, "centre_x": SCREEN_W // 2, "y": PROMPT_Y, "texts": prompts},
         "copyright": [{"text": _text(disc.text("title", a)), "font": 0, "colour": 6, "at": list(at)}
                       for a, at in zip(COPYRIGHT, COPYRIGHT_AT)],
         "logo_at": list(LOGO_AT),
-        "text_colours": _colours(disc),
-        "fonts": [dict(zip(("advance", "line", "width", "height"), disc.exe_s16(FONT_TABLE + 16 * f + 4, 4)))
-                  for f in range(FONTS)],
     })

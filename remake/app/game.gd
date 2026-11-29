@@ -193,7 +193,7 @@ func _load() -> void:
 			flow.progress.put8(poke[0] - GameProgress.BASE, poke[1])
 	_map_blocks()
 	enbu_view.setup(content.stage(ENBU_STAGE), effect_data)
-	attract_screen.setup(screens, false)
+	attract_screen.setup(hud_data, screens, false)
 	main_menu_view.setup(hud_data, TexturePacks.texture(screens_dir.path_join("title.png")))
 	options_view.setup(hud_data, ram, vram_system, screens_dir)
 	settings_view.pad_texture = options_view.pads[0]

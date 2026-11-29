@@ -440,7 +440,7 @@ The first real milestone reproduces the game's start-up and attract loop. It bui
 - Effects: the flipbook ring and the effect objects triggered by frame events ([effects.md](research/code/effects.md)), with modern visuals.
 - Audio: music streaming and looping (silent in a lite build), the system sound bank (Start: sound `0x4CC0`).
 - Movies: the movie player screen (Theora, or the fallback's frames and audio) with skipping.
-- 2D: the title screen and the transition screen as vector and Control scenes, fades as a global overlay.
+- 2D: the title screen and the transition screen (first built with vector texts in an open font; since issue n0madic/Tekken3Remake#41 on `ScreenCanvas` in the game's font, as every other 2D screen), fades as a global overlay.
 - Input: Start from any pad, keyboard or touch skips to the (placeholder) main menu, as in the original.
 
 **Acceptance**
