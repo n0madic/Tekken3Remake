@@ -296,8 +296,9 @@ void fragment() {
 #if CURRENT_RENDERER != RENDERER_COMPATIBILITY
 	EMISSION = unlit;
 #endif
-	// Transparent texels (CLUT 0x0000) cut the faces at alpha 0.5; with MSAA the cut edges are
-	// antialiased by alpha to coverage instead of staircased.
+	// Transparent texels (CLUT 0x0000) cut the faces at alpha 0.5, with the cut edges antialiased
+	// instead of staircased. That puts the material in Godot's alpha pass (it still writes depth),
+	// so FighterView.DRAW_PRIORITY has the fighters drawn before everything translucent.
 	ALPHA = texel.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	ALPHA_ANTIALIASING_EDGE = 0.3;

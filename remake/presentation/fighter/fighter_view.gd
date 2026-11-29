@@ -19,6 +19,10 @@ const OVERHEAD_SEEN := 4            ## the value FUN_80034354 leaves in Gon's pa
 const BOUNDS_MARGIN := 0.8
 const HALF_RGBA_BYTES := 8          ## a CUSTOM_RGBA_HALF attribute per vertex
 const NO_BACK_COLOUR := Vector3(-1.0, -1.0, -1.0)   ## set_back_colour not called yet: the stage's
+## The materials' render priority, below that of everything translucent: the shaders' antialiased
+## cut edges put them in Godot's alpha pass, where the fighters have to be drawn first. The effects
+## write no depth, so a fighter drawn after one paints over it whatever their depths.
+const DRAW_PRIORITY := -1
 
 var model: CharacterModel
 ## The fighter's place in the game's drawing order (0: the first player, which FighterSkeletonUpdate
@@ -85,6 +89,7 @@ func setup(character: CharacterModel) -> void:
 	for shader: Shader in [SHADER, SHADER_DOUBLE_SIDED]:
 		var material := ShaderMaterial.new()
 		material.shader = RenderQuality.shader(shader)
+		material.render_priority = DRAW_PRIORITY
 		material.set_shader_parameter("albedo_texture", texture_open)
 		materials.append(material)
 	_apply_lighting()
