@@ -335,6 +335,22 @@ func test_vs_pictures_stop_music() -> void:
 	expect_equal(music, -1, "the VS screen's loads stopped the music")
 
 
+## ranking.ovl FUN_800C2A24, sub-state 1: the page of a new record opens with music track 2
+## (MusicPlay(2,0)); the ranking with no new record stays silent.
+func test_ranking_name_entry_plays_music() -> void:
+	var flow := imported_flow()
+	if flow == null:
+		return
+	var cases := [[1, RankingScreen.MUSIC_NAME_ENTRY, "a time attack record"],
+		[2, RankingScreen.MUSIC_NAME_ENTRY, "a survival record"], [0, -1, "no new record"]]
+	for c: Array in cases:
+		flow.progress.name_entry = c[0] as int
+		flow.sub = RankingScreen.Sub.START
+		flow.sim.events.clear()
+		flow.ranking.step()
+		expect_equal(_music_after(flow.sim.events, -1), c[1] as int, c[2] as String)
+
+
 ## FUN_80036854: a fight reads its stage from the disc, which stops the music, only when another
 ## stage is in memory; a mode start empties the cache; Tekken Ball reads its stage every time.
 func test_stage_read_stops_music() -> void:

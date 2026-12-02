@@ -128,7 +128,9 @@ func step(g: GameFlow) -> bool:
 			if not _scroll():
 				return false
 		Phase.END_WAIT:
-			if c == END_WAIT_FRAMES:
+			# The game's hold ends at c == 9,060 (about 100 black frames after its list). The end of
+			# the list counts frames (bug #27 not reproduced), so the clock can already be past it.
+			if c >= END_WAIT_FRAMES:
 				clock = 0
 				phase = Phase.LOGO
 		Phase.LOGO:

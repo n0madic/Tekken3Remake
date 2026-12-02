@@ -18,7 +18,7 @@ VRAM (832, 0) and 0x0E at (896, 0)) and each fighter's name from its own texture
   through 0x7F10 on the first plate (force.ovl FUN_800B362C).
 
 The text engine's fonts 0–3 (hud.md#text-engine, FUN_8004D15C) become glyph sheets, one per
-font and colour (`hud/font_<f>_<colour>.png`: characters 0x20–0x5F in rows of 16 cells), each
+font and colour (`hud/font_<f>_<colour>.png`: characters 0x20–0x64 in rows of 16 cells; 'a'–'c' are the infinity sign), each
 glyph through the colour's CLUT at x = 256 + 16·((n + k) & 15), y = ((n + k) >> 4) + 24 | 480.
 
 Output: `hud/*.png` and `hud/hud.json` (the names' widths by costume key, the fonts' metrics).
@@ -60,7 +60,7 @@ FORCE_ENEMY_KEYS = range(0x54, 0x58)   # Tekken Force's enemies: names stacked b
 FONT_TABLE = 0x80021FD0         # 16 bytes per font: glyph UV table, advance, line, w, h, tpage, CLUT offset
 FONTS = 4                        # font 3: font 2 at a 21-pixel advance (the VS names)
 FONT_COLOURS = 32                 # CLUT rows 504 and 505: colours 0–31 (the team grid's 0x1A)
-FIRST_CHAR, LAST_CHAR = 0x20, 0x5F
+FIRST_CHAR, LAST_CHAR = 0x20, 0x64   # through 'd': a-c are the infinity sign's three tiles (ROUND TIME)
 SHEET_COLUMNS = 16
 
 

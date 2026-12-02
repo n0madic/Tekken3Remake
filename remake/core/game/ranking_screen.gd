@@ -29,6 +29,7 @@ const T_USAGE := 0x58
 const T_TOP_SHARE := 0x84
 const T_NAME_SCREEN_ROW := 0x86
 const T_NAME_ROW := 0x88
+const MUSIC_NAME_ENTRY := 2          ## MusicPlay(2): plays while a new record's name is entered
 const NAME_BASE := 0x800D36F8
 const NAME_SIZE := 0x10
 const N_POS := 4                     ## name record fields (see above)
@@ -236,6 +237,7 @@ func _set_up_page() -> void:
 	var progress := g.progress
 	var pending := progress.name_entry
 	if pending != 0:
+		g.music(MUSIC_NAME_ENTRY)
 		if pending & 1 == 0:
 			if pending & 2 == 0:
 				progress.ranking_page = 2

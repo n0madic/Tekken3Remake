@@ -15,6 +15,25 @@ const ORDINALS := ["ST", "ND", "RD", "TH"]
 const CARD_MESSAGES := {1: ["SAVE OK!", 1], 6: ["NO TEKKEN3 FILE!", 5], 2: ["SAVE ERROR!", 2]}
 const LOAD_MESSAGES := {1: ["LOAD OK!", 1], 6: ["NO TEKKEN3 FILE!", 5], 2: ["LOAD ERROR!", 2]}
 
+## The memory card screens' strings (title.ovl; a prompt is a format that places and colours its text).
+const PROMPT_LOAD := 0x800B98F0
+const PROMPT_CANCEL := 0x800B9910
+const PROMPT_SAVE := 0x800B99C8
+const PROMPT_YES := 0x800B9A1C
+const PROMPT_NO := 0x800B9A3C
+const MESSAGE_INITIALIZE := 0x800B99B0
+const MESSAGE_Y := 0x168
+const PROMPT_FIRST := [0, 4, 0x15, 2, 6]    ## the first line's arguments: font, column, row, two colours
+const PROMPT_SECOND := [0, 4, 0x17, 5, 6]
+## FUN_800DC6B4: the four button pictures (uv | clut << 16) in the prompts' blank places, with their x
+## from PAD_PICTURES_X.
+const PAD_PICTURES := [0x7ED4E060, 0x7ED5E06C, 0x7ED6E078, 0x7ED7E084]
+const PAD_PICTURE_DX := [0, 0x12, 0x24, 0x50]
+const PAD_PICTURES_X := 0x98
+const PAD_PICTURES_Y := 0x19C
+const PAD_PICTURE_SIZE := Vector2i(0xC, 0x14)
+const PAD_PICTURE_TPAGE := 0x1F
+
 var picture_texture: Texture2D
 var pads: Array[Texture2D] = []
 var options: OptionsScreen
@@ -182,13 +201,45 @@ func _card_message() -> void:
 	if sub == 0:
 		return
 	var state := options.card_state
+	var prompts := card_prompts(sub, state)
+	if not prompts.is_empty():
+		if state == 4:
+			centred(ram.string(MESSAGE_INITIALIZE), 0, 7, 0xB8, MESSAGE_Y)
+		_card_prompts(prompts)
+		return
 	if state == 0:
-		text("PUSH START BUTTON", 0, 4, 0x15, 0x168)
 		return
 	var table := LOAD_MESSAGES if sub == 2 else CARD_MESSAGES
 	var e: Array = table.get(state, ["SOMETHING MESSAGE", 3])
 	var colour: int = e[1]
-	centred(str(e[0]), 0, colour, 0xB8, 0x168)
+	centred(str(e[0]), 0, colour, 0xB8, MESSAGE_Y)
+
+
+## The prompts (title.ovl string addresses) memory card screen `sub` (1 save, 2 load, 3 auto save)
+## shows in `state` (0 asking, else the card's result + 1; FUN_800DD544, 800DD198, 800DD9E4):
+## Start to do it and any other button to leave. Empty when the screen shows a message.
+static func card_prompts(sub: int, state: int) -> Array[int]:
+	match sub:
+		1:
+			if state == 0 or state == 4:
+				return [PROMPT_SAVE, PROMPT_CANCEL]
+		2:
+			if state == 0:
+				return [PROMPT_LOAD, PROMPT_CANCEL]
+		3:
+			if state == 4 or state == 6:
+				return [PROMPT_YES, PROMPT_NO]
+	return []
+
+
+## FUN_800DC6B4 and the two prompt lines.
+func _card_prompts(prompts: Array[int]) -> void:
+	print_fmt(ram.string(prompts[0]), PROMPT_FIRST)
+	print_fmt(ram.string(prompts[1]), PROMPT_SECOND)
+	for i in PAD_PICTURES.size():
+		var dx: int = PAD_PICTURE_DX[i]
+		var uv_clut: int = PAD_PICTURES[i]
+		sprt(PAD_PICTURES_X + dx, PAD_PICTURES_Y, PAD_PICTURE_SIZE.x, PAD_PICTURE_SIZE.y, uv_clut, PAD_PICTURE_TPAGE)
 
 
 ## FUN_800DF630: both players' pad pictures, button actions, VIBRATION, DEFAULT and EXIT.
