@@ -30,6 +30,9 @@ const ARCADE_SCENE := "res://app/arcade_game.tscn"
 const DEV_SCENES := {"--m0": M0_SCENE, "--stages": STAGES_SCENE, "--fight": FIGHT_SCENE}
 const FLOW_TRACE_READER := "res://dev/flow_trace.gd"
 const ENBU_STAGE := "e"
+## The builds that have no EXIT on the main menu: a web page stays open after the game ends, and an
+## iOS app that ends itself looks like a crash.
+const NO_QUIT_FEATURES := ["web", "ios"]
 ## The game's overlays by logical id (the loader's slots): the screens' drawing reads their tables.
 const OVERLAY_NAMES := {0: "arcade", 1: "practice", 4: "select", 5: "title", 6: "ranking", 8: "ending", 9: "result"}
 
@@ -164,6 +167,9 @@ func _load() -> void:
 	var data := FlowData.load_from(Assets.path("tables/flow.json"))
 	if not replay_name.is_empty():
 		_load_replay()
+	# A trace replay keeps the game's own list of modes, with no EXIT.
+	if _replay == null and not NO_QUIT_FEATURES.any(OS.has_feature):
+		MainMenu.add_exit(data)
 	if seed < 0:
 		seed = Time.get_ticks_usec() & 0x7FFFFFFF
 	# The seed repeats a session with `--seed=<n>`.
@@ -501,6 +507,9 @@ func _step(pads: PackedInt32Array) -> void:
 	var started := Time.get_ticks_usec()
 	var in_options := flow.state == GameFlow.State.OPTIONS
 	flow.step(pads)
+	if flow.quit_requested:
+		_quit()
+		return
 	# The harness's movies end on their first frame: the frame that started a blocking one finishes
 	# now, and its outputs after the movie are handled with the others.
 	var replayed_movie := flow.movie_started >= 0 and _replay != null

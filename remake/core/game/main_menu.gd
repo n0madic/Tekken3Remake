@@ -2,7 +2,8 @@ class_name MainMenu
 extends FlowPart
 ## The main menu (title.ovl FUN_800DBBD0, game state 4; menu_sim.main_menu, verified): the list of
 ## modes, the cursor (up / down with repeat, wrapping; VS MODE is skipped with one controller),
-## the choice (Start or a face button) and the time-out back to the title after 480 frames.
+## the choice (Start or a face button) and the time-out back to the title after 480 frames. The
+## remake adds one entry of its own, EXIT, after the game's last (`add_exit`): the application ends.
 
 const TIMEOUT := 0x1E1
 const SCROLL_STEP := 0x1C
@@ -13,6 +14,8 @@ const MODE_BALL := GameMode.BALL
 const MODE_FORCE := GameMode.FORCE
 const MODE_OPTIONS := 9
 const MODE_THEATER := 10
+const MODE_EXIT := 11                ## the remake's own entry: not a mode of the game
+const EXIT_TEXT := "EXIT"
 
 class Entry:
 	var entry: FlowData.MenuEntry
@@ -28,6 +31,23 @@ var players := 0                     ## 0x800EC574: the pads that chose
 
 func cursor() -> int:
 	return g.progress.menu_cursor
+
+
+## Puts EXIT after the last entry of the game's list, in that entry's colour (a list that has it
+## already is left as it is). The converted list never has it: the app adds it to the flow it
+## plays, so the traces and the tests keep the original's list.
+static func add_exit(data: FlowData) -> void:
+	if data.menu_entries.is_empty():
+		return
+	for e in data.menu_entries:
+		if e.mode == MODE_EXIT:
+			return
+	var exit := FlowData.MenuEntry.new()
+	exit.text = EXIT_TEXT
+	exit.mode = MODE_EXIT
+	exit.two_players = 0
+	exit.index = data.menu_entries[-1].index
+	data.menu_entries.append(exit)
 
 
 ## The drawing's own state (menu_sim._main_menu_draw): the slide decays by a quarter each frame
@@ -98,6 +118,8 @@ func _step() -> void:
 			var mode := entries[g.progress.menu_cursor].entry.mode
 			if mode == MODE_OPTIONS:
 				g.goto_transition(GameFlow.State.OPTIONS)
+			elif mode == MODE_EXIT:
+				g.quit_requested = true
 			elif mode == MODE_THEATER:
 				if g.progress.theater_new < 3:
 					g.progress.theater_new += 1

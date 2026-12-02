@@ -99,6 +99,7 @@ var movie_started := -1
 var performed := false
 var texts: Array[RoundHud.Message] = []  ## FightMain's own texts: CONTINUE?, GAME OVER, A NEW CHALLENGER
 var save_requested := false              ## the transition screen saves (auto save)
+var quit_requested := false              ## the main menu's EXIT was chosen: the app ends
 ## Reads the save file at the first transition screen (FUN_8004C658): returns its data, or an
 ## empty array when there is none (the defaults stay).
 var card_loader: Callable
@@ -167,6 +168,7 @@ func step(buttons: PackedInt32Array) -> void:
 	performed = false
 	texts.clear()
 	save_requested = false
+	quit_requested = false
 	_update_escape()
 	match state:
 		State.BOOT:
