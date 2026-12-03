@@ -105,5 +105,18 @@ func attack_class() -> int:
 	return damage_word >> 14
 
 
+## The frame of the move's END branch (0xC000), or 0 when the move has none.
+func end_window_start() -> int:
+	if bank == null or branches < 0 or branches >= bank.branches.size():
+		return 0
+	var row := branches
+	while row < bank.branches.size():
+		var b := bank.branches[row]
+		if (b[0] & 0xFFFF) == 0xC000:
+			return b[6]
+		row += 1
+	return 0
+
+
 func _to_string() -> String:
 	return "%s:%d" % [bank.name, index]
