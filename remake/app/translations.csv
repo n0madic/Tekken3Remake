@@ -115,3 +115,14 @@ WEB_START,Click or press any key to start,クリックまたはキーを押し�
 MISSING_ASSETS,"Converted assets are missing.
 Run: python3 tools/remake_import/convert.py","変換済みのデータがありません。
 実行してください：python3 tools/remake_import/convert.py"
+FRAME_DATA_STARTUP,Startup,発生
+FRAME_DATA_ADVANTAGE,Frame Advantage,有利フレーム
+FRAME_DATA_STATUS,Status,状態
+FRAME_DATA_DISTANCE,Distance from Opponent,相手との距離
+FRAME_DATA_STARTUP_FORMAT,"%d (ACTIVE %d - %d)","%d (持続 %d - %d)"
+FRAME_DATA_PUNISH,PUNISH,パニッシュ
+FRAME_DATA_COUNTER,COUNTER,カウンター
+FRAME_DATA_STANDING,STANDING,立ち
+FRAME_DATA_AIRBORNE,AIRBORNE,空中
+FRAME_DATA_CROUCHING,CROUCHING,しゃがみ
+FRAME_DATA_KD,KD,KD

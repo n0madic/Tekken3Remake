@@ -79,6 +79,11 @@ func _sb(at: int) -> int:
 	return practice.s.s8(at)
 
 
+## Whether practice's KEY DISPLAY (the game's S+0xA0) is on.
+static func key_display_enabled(practice_mode: PracticeMode) -> bool:
+	return practice_mode.s.u8(PracticeMode.KEY_DISPLAY) != 0
+
+
 func _draw() -> void:
 	begin()
 	if flow == null or flow.region.mode != GameMode.PRACTICE:
@@ -244,7 +249,7 @@ func _hud() -> void:
 			prompt = HUD_PROMPTS[k]
 	elif _b(PracticeMode.PAUSED) == 0 and _sb(PracticeMode.REPLAY_SETTING) == 4 and sub == 0:
 		prompt = [HUD_REPLAY_SELECT, 1]
-	if _b(PracticeMode.KEY_DISPLAY) != 0:
+	if key_display_enabled(practice):
 		_key_display()
 	if _b(PracticeMode.ATTACK_DATA) != 0 and _b(PracticeMode.PAUSED) == 0:
 		_markers()

@@ -63,6 +63,7 @@ var result_view := ResultView.new()
 var ranking_view := RankingView.new()
 var ending_view := EndingView.new()
 var practice_view := PracticeView.new()
+var frame_data := FrameDataOverlay.new()
 var move_list_view := MoveListView.new()
 var mode_hud := ModeHudView.new()
 var team_icons := TeamIconsView.new()
@@ -127,6 +128,7 @@ func _ready() -> void:
 	top.add_child(fade)
 	top.add_child(message)
 	top.add_child(stats)
+	top.add_child(frame_data)
 	top.add_child(touch)
 	top.add_child(settings_button)
 	top.add_child(settings_view)
@@ -178,6 +180,7 @@ func _load() -> void:
 	if _replay == null:
 		_apply_rules()
 	flow = GameFlow.new(content, data, rule_set, seed)
+	frame_data.flow = flow
 	flow.performance_factory = _new_performance
 	flow.movies_available = Assets.has_group("movies") and not skip_movies
 	if flow.movies_available:
