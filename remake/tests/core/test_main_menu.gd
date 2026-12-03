@@ -41,8 +41,24 @@ func test_exit_entry_is_added_once_after_the_last() -> void:
 	var exit := data.menu_entries[1]
 	expect_equal(exit.text, "EXIT", "its words")
 	expect_equal(exit.mode, MainMenu.MODE_EXIT, "its mode")
-	expect_equal(exit.index, 9, "in the colour of the entry before it")
+	expect_equal(exit.index, 9, "the last entry's colour when there is no TIME ATTACK")
 	expect_equal(exit.two_players, 0, "for one pad too")
+
+
+func test_exit_uses_time_attacks_colour() -> void:
+	var data := FlowData.new()
+	var time := FlowData.MenuEntry.new()
+	time.mode = GameMode.TIME_ATTACK
+	time.index = 3
+	var options := FlowData.MenuEntry.new()
+	options.mode = MainMenu.MODE_OPTIONS
+	options.index = 9
+	data.menu_entries.append(time)
+	data.menu_entries.append(options)
+	MainMenu.add_exit(data)
+	var exit := data.menu_entries[-1]
+	expect_equal(exit.mode, MainMenu.MODE_EXIT, "EXIT is added after the game's list")
+	expect_equal(exit.index, 3, "EXIT takes TIME ATTACK's colour, not the last entry's")
 
 
 func test_exit_quits_only_when_chosen() -> void:
