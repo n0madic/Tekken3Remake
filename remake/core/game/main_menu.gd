@@ -33,20 +33,26 @@ func cursor() -> int:
 	return g.progress.menu_cursor
 
 
-## Puts EXIT after the last entry of the game's list, in that entry's colour (a list that has it
-## already is left as it is). The converted list never has it: the app adds it to the flow it
-## plays, so the traces and the tests keep the original's list.
+## Puts EXIT after the last entry of the game's list, in TIME ATTACK's colour (the last entry's
+## when the list has no TIME ATTACK; a list that has EXIT already is left as it is). The converted
+## list never has it: the app adds it to the flow it plays, so the traces and the tests keep the
+## original's list.
 static func add_exit(data: FlowData) -> void:
 	if data.menu_entries.is_empty():
 		return
 	for e in data.menu_entries:
 		if e.mode == MODE_EXIT:
 			return
+	var colour := data.menu_entries[-1].index
+	for e in data.menu_entries:
+		if e.mode == GameMode.TIME_ATTACK:
+			colour = e.index
+			break
 	var exit := FlowData.MenuEntry.new()
 	exit.text = EXIT_TEXT
 	exit.mode = MODE_EXIT
 	exit.two_players = 0
-	exit.index = data.menu_entries[-1].index
+	exit.index = colour
 	data.menu_entries.append(exit)
 
 
