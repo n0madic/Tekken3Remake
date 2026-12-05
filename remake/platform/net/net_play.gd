@@ -10,8 +10,9 @@ extends Node
 ## session: packets in, pings and keepalives out, timeouts. The game then gives NetRollback its
 ## word. The converted data's digest for HELLO (SimDataDigest) is computed once, in a Thread, the
 ## first time a session is asked for, and the self-test (NetBench) times the simulation and its
-## state copy in another meanwhile (HELLO's prediction); UPnP forwards the host's port, also in a
-## Thread.
+## state copy in another meanwhile; HELLO's prediction is the least of the self-test's and what the
+## latest session's own costs afford (NetCosts, kept in `costs_path`). UPnP forwards the host's
+## port, also in a Thread.
 ##
 ## TODO: stage 3 (remake-plan.md#netplay): a WebRTC transport for the web builds.
 
@@ -31,6 +32,9 @@ var upnp := UpnpMapper.new()
 var use_upnp := true                       ## forward the host's port by UPnP
 var forced_delay := 0                      ## input delay in frames, 0 = from the round trip
 var log_path := LOG_PATH                   ## where the finished session's log goes
+## Where this device's session costs are kept between runs; "" (`--fresh`, the tests): neither
+## read nor written, the run's sessions alone count.
+var costs_path := NetCosts.PATH
 var lag_ms := 0                            ## `--net-lag`: the delay of what this side sends
 var lag_loss := 0.0                        ## `--net-lag`: the share of its input packets lost
 ## The game's START template for a host: () -> NetProtocol.Start (seed, english, rules, progress).
@@ -46,6 +50,7 @@ var ended_by_peer := false
 ## included; the game takes it back after the session (`take_offline_progress`).
 var offline_progress := PackedByteArray()
 var bench: NetBench                        ## the self-test's result, once it is done (kept for the run)
+var _costs: NetCosts                       ## the latest session's costs, read when first needed
 var _hello: NetProtocol.Hello
 var _digest_thread: Thread
 var _bench_thread: Thread
@@ -66,7 +71,8 @@ func _ready() -> void:
 
 ## `--host[=port]`, `--join=address[:port]`, `--net-delay=<n>`, `--net-log=<file>`: a session from
 ## the command line (tests, two windows on one machine), started once the game is up; without UPnP.
-## `--net-rollback=<on|off>` sets the Rollback setting for the session (never saved);
+## `--net-rollback=<on|off>` sets the Rollback setting for the session (never saved); `--fresh`
+## neither reads nor writes the session costs (`costs_path`);
 ## `--net-lag=<ms>[,<loss>]` delays what this side sends and loses that share of its input
 ## packets (LagTransport), so two processes on one machine see a real network.
 func _parse_arguments(args: PackedStringArray) -> void:
@@ -82,6 +88,8 @@ func _parse_arguments(args: PackedStringArray) -> void:
 			forced_delay = clampi(value.to_int(), 0, NetProtocol.MAX_DELAY)
 		elif arg.begins_with("--net-log="):
 			log_path = value
+		elif arg == "--fresh":
+			costs_path = ""
 		elif arg.begins_with("--net-rollback="):
 			Settings.session["net_rollback"] = value != "off"
 		elif arg.begins_with("--net-lag="):
@@ -273,6 +281,7 @@ func _physics_process(_delta: float) -> void:
 ## run in another).
 func _with_hello(then: Callable) -> void:
 	if _hello != null:
+		_hello.prediction = prediction()
 		then.call()
 		return
 	_queued = then
@@ -296,7 +305,7 @@ func _poll_digest() -> void:
 	_digest_thread = null
 	_hello = NetProtocol.Hello.new()
 	_hello.source = Assets.source()
-	_hello.prediction = bench.prediction() if bench != null else 0
+	_hello.prediction = prediction()
 	_hello.sim_digest = digests["base"] as PackedByteArray
 	for key: String in ["ja", "en"]:
 		var d := digests[key] as PackedByteArray
@@ -306,6 +315,33 @@ func _poll_digest() -> void:
 	_queued = Callable()
 	if then.is_valid():
 		then.call()
+
+
+## HELLO's prediction: the self-test's, or less when the latest session's costs afford less.
+func prediction() -> int:
+	var c := costs()
+	var p := c.prediction(bench)
+	if bench != null and p < bench.prediction():
+		Log.info("netplay: sessions here cost %s: the prediction is %d (the self-test's %d)" % [c.describe(), p,
+			bench.prediction()])
+	return p
+
+
+## The latest session's costs (from `costs_path` the first time).
+func costs() -> NetCosts:
+	if _costs == null:
+		_costs = NetCosts.read(costs_path) if costs_path else NetCosts.new()
+	return _costs
+
+
+## A finished session's costs (NetRollback.costs) for the next HELLO, written to `costs_path`.
+func keep_costs(measured: NetCosts) -> void:
+	var c := costs()
+	if not c.take(measured):
+		return
+	Log.info("netplay: this session's fights cost %s here" % c.describe())
+	if costs_path:
+		c.write(costs_path)
 
 
 ## `transport` behind `--net-lag`'s delay and losses, when asked for.

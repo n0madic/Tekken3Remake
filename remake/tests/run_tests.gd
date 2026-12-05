@@ -66,11 +66,16 @@ func _settings() -> Node:
 	return root.get_node_or_null(^"Settings")
 
 
+## The user's files the autoloads would touch: the settings go to this runner's own file (above);
+## the netplay session costs are neither read nor written.
 func _isolate_settings() -> void:
 	var settings := _settings()
 	if settings != null:
 		var store := settings.get("store") as SaveStore
 		store.settings_path = SETTINGS_PATH % OS.get_process_id()
+	var net := root.get_node_or_null(^"Net")
+	if net != null:
+		net.set("costs_path", "")
 
 
 ## The runner's settings file and what the tests left unsaved: nothing is written at exit.

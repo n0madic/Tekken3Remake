@@ -12,7 +12,8 @@
 # and 5 % of the input packets lost, `--net-lag`), FRAMES (1800), PORT (31399), OUT (a new
 # temporary folder: the logs, pad script and the games' output), GODOT as for run_tests.sh. Needs
 # a converted game (remake/imported). The games run with `--fresh`: they read and write no memory
-# card, and change no setting (`--net-rollback` holds for the session only).
+# card nor netplay's session costs, and change no setting (`--net-rollback` holds for the session
+# only).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)

@@ -32,6 +32,9 @@ extends RefCounted
 ## are no sample, and a correction over budget because of one does not count: they are rare and
 ## dearer than any window can pay for.
 ##
+## The next session's prediction comes from this one's costs too (NetCosts): the mean step and
+## copy of its fight frames, all of them, load frames aside (`costs`).
+##
 ## No Node: the game presents what a tick reports; the tests drive it without a scene.
 
 const TICK_BUDGET_USEC := 8000             ## a correction that takes longer leaves the new frame out
@@ -64,6 +67,10 @@ var loads_left_out := 0                     ## steps that loaded a fight or a mo
 var ceiling := 0                            ## the most the calibrated window may be
 var step_usec := PackedInt32Array()         ## the latest SAMPLES steps of either flow
 var copy_usec := PackedInt32Array()         ## the latest SAMPLES copies
+var fight_step_usec := 0                    ## the session's steps of a fight frame: their time
+var fight_steps := 0                        ## and number
+var fight_copy_usec := 0                    ## its copies of a fight's state
+var fight_copies := 0
 
 var _live_digests: Dictionary[int, int] = {}   ## checkpoint frame → the live flow's digest after it
 var _overrun_ticks := PackedInt32Array()
@@ -150,6 +157,17 @@ func summary() -> String:
 		NetBench.fraction_ms(step_usec, 0.99), NetBench.mean_ms(copy_usec), NetBench.fraction_ms(copy_usec, 0.99)]
 
 
+## This session's costs for the next HELLO: the mean step and copy of its fight frames, each when
+## it has as many as a calibration needs (else 0, not measured).
+func costs() -> NetCosts:
+	var c := NetCosts.new()
+	if fight_steps >= CALIBRATE_STEPS:
+		c.step_ms = fight_step_usec / 1000.0 / fight_steps
+	if fight_copies >= CALIBRATE_COPIES:
+		c.copy_ms = fight_copy_usec / 1000.0 / fight_copies
+	return c
+
+
 ## The window the latest samples allow (NetBench.affordable for their mean step and copy), at
 ## least `least` (and 1) and at most `most`, which wins; −1 while there are too few samples.
 static func calibrated(steps: PackedInt32Array, copies: PackedInt32Array, least: int, most: int) -> int:
@@ -165,6 +183,7 @@ func _step(flow: GameFlow, pads: PackedInt32Array) -> void:
 	if pads[2] != 0 and flow.pause_menu_open():
 		flow.escape_pressed = true
 	var loads := _loads(flow)
+	var fighting := flow.state == GameFlow.State.FIGHT
 	var t := Time.get_ticks_usec()
 	flow.step(PackedInt32Array([pads[0], pads[1]]))
 	var usec := Time.get_ticks_usec() - t
@@ -173,6 +192,9 @@ func _step(flow: GameFlow, pads: PackedInt32Array) -> void:
 		loads_left_out += 1
 	else:
 		_sample(step_usec, usec)
+		if fighting:
+			fight_step_usec += usec
+			fight_steps += 1
 	assert(flow.movie_started < 0 and not flow.quit_requested, "netplay: a session never starts a movie nor quits")
 
 
@@ -220,9 +242,14 @@ func _confirmed_step() -> void:
 ## Step 4: the live flow takes the confirmed state and steps again to its frame.
 func _correct() -> void:
 	var s := session
+	var fighting := confirmed.state == GameFlow.State.FIGHT
 	var t := Time.get_ticks_usec()
 	live.copy_state_from(confirmed)
-	_sample(copy_usec, Time.get_ticks_usec() - t)
+	var usec := Time.get_ticks_usec() - t
+	_sample(copy_usec, usec)
+	if fighting:
+		fight_copy_usec += usec
+		fight_copies += 1
 	_live_digests.clear()
 	rollbacks += 1
 	var to := s.frame
