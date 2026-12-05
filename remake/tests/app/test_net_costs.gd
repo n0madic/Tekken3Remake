@@ -48,19 +48,19 @@ func test_prediction() -> void:
 func test_fight_frame_means() -> void:
 	var r := NetRollback.new(NetSession.new(LoopbackTransport.pair(LoopbackTransport.Link.new())[0], true,
 		NetProtocol.Hello.new(), NetProtocol.Start.new()), null)
-	r.fight_steps = NetRollback.CALIBRATE_STEPS - 1
-	r.fight_step_usec = r.fight_steps * 2000
-	r.fight_copies = NetRollback.CALIBRATE_COPIES - 1
-	r.fight_copy_usec = r.fight_copies * 3000
+	for i in NetRollback.CALIBRATE_STEPS - 1:
+		r.fight_step_usec.append(2000)
+	for i in NetRollback.CALIBRATE_COPIES - 1:
+		r.fight_copy_usec.append(3000)
 	var few := r.costs()
 	expect_equal([few.step_ms, few.copy_ms], [0.0, 0.0], "too few samples: not measured")
-	r.fight_steps += 1
-	r.fight_step_usec += 2600
-	r.fight_copies += 1
-	r.fight_copy_usec += 3000
+	r.fight_step_usec.append(2600)
+	r.fight_copy_usec.append(3000)
 	var c := r.costs()
 	expect(is_equal_approx(c.step_ms, 2.002), "the steps' mean (%f)" % c.step_ms)
 	expect(is_equal_approx(c.copy_ms, 3.0), "the copies' mean (%f)" % c.copy_ms)
+	expect(r.summary().ends_with("fights: 300 steps avg 2.00 ms p90 2.00 ms p99 2.00 ms, 20 copies avg 3.00 ms p99 3.00 ms"),
+		"the summary's costs are the fight frames' (%s)" % r.summary())
 
 
 func test_net_play() -> void:

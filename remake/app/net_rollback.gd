@@ -33,7 +33,8 @@ extends RefCounted
 ## dearer than any window can pay for.
 ##
 ## The next session's prediction comes from this one's costs too (NetCosts): the mean step and
-## copy of its fight frames, all of them, load frames aside (`costs`).
+## copy of its fight frames, all of them, load frames aside (`costs`); the statistics at the end
+## are theirs too (the latest samples are the session's last, cheap frames by then).
 ##
 ## No Node: the game presents what a tick reports; the tests drive it without a scene.
 
@@ -65,12 +66,10 @@ var overruns := 0                           ## corrections over budget (load fra
 var load_overruns := 0                      ## corrections over budget that stepped a load frame
 var loads_left_out := 0                     ## steps that loaded a fight or a model (no sample)
 var ceiling := 0                            ## the most the calibrated window may be
-var step_usec := PackedInt32Array()         ## the latest SAMPLES steps of either flow
+var step_usec := PackedInt32Array()         ## the latest SAMPLES steps of either flow (the calibration's)
 var copy_usec := PackedInt32Array()         ## the latest SAMPLES copies
-var fight_step_usec := 0                    ## the session's steps of a fight frame: their time
-var fight_steps := 0                        ## and number
-var fight_copy_usec := 0                    ## its copies of a fight's state
-var fight_copies := 0
+var fight_step_usec := PackedInt32Array()   ## every step of a fight frame in the session
+var fight_copy_usec := PackedInt32Array()   ## every copy of a fight's state in the session
 
 var _live_digests: Dictionary[int, int] = {}   ## checkpoint frame → the live flow's digest after it
 var _overrun_ticks := PackedInt32Array()
@@ -149,22 +148,24 @@ func stats_line() -> String:
 	return "net d%d p%d rtt %d rb %d/%d" % [session.delay, session.window, session.rtt_ms, rollbacks, deepest]
 
 
-## The statistics for the log at the session's end.
+## The statistics for the log at the session's end; the costs are its fight frames'.
 func summary() -> String:
-	return "netplay: %s, %d frames, %d rollbacks (deepest %d), %d drifts, %d overruns (%d on loads); step avg %.2f ms p90 %.2f ms p99 %.2f ms, copy avg %.2f ms p99 %.2f ms" % [
+	var steps := fight_step_usec
+	var copies := fight_copy_usec
+	return "netplay: %s, %d frames, %d rollbacks (deepest %d), %d drifts, %d overruns (%d on loads); fights: %d steps avg %.2f ms p90 %.2f ms p99 %.2f ms, %d copies avg %.2f ms p99 %.2f ms" % [
 		"rollback (window %d of %d)" % [session.window, ceiling] if rollback() else "lockstep", stepped, rollbacks,
-		deepest, drifts, overruns, load_overruns, NetBench.mean_ms(step_usec), NetBench.fraction_ms(step_usec, 0.9),
-		NetBench.fraction_ms(step_usec, 0.99), NetBench.mean_ms(copy_usec), NetBench.fraction_ms(copy_usec, 0.99)]
+		deepest, drifts, overruns, load_overruns, steps.size(), NetBench.mean_ms(steps), NetBench.fraction_ms(steps, 0.9),
+		NetBench.fraction_ms(steps, 0.99), copies.size(), NetBench.mean_ms(copies), NetBench.fraction_ms(copies, 0.99)]
 
 
 ## This session's costs for the next HELLO: the mean step and copy of its fight frames, each when
 ## it has as many as a calibration needs (else 0, not measured).
 func costs() -> NetCosts:
 	var c := NetCosts.new()
-	if fight_steps >= CALIBRATE_STEPS:
-		c.step_ms = fight_step_usec / 1000.0 / fight_steps
-	if fight_copies >= CALIBRATE_COPIES:
-		c.copy_ms = fight_copy_usec / 1000.0 / fight_copies
+	if fight_step_usec.size() >= CALIBRATE_STEPS:
+		c.step_ms = NetBench.mean_ms(fight_step_usec)
+	if fight_copy_usec.size() >= CALIBRATE_COPIES:
+		c.copy_ms = NetBench.mean_ms(fight_copy_usec)
 	return c
 
 
@@ -193,8 +194,7 @@ func _step(flow: GameFlow, pads: PackedInt32Array) -> void:
 	else:
 		_sample(step_usec, usec)
 		if fighting:
-			fight_step_usec += usec
-			fight_steps += 1
+			fight_step_usec.append(usec)
 	assert(flow.movie_started < 0 and not flow.quit_requested, "netplay: a session never starts a movie nor quits")
 
 
@@ -248,8 +248,7 @@ func _correct() -> void:
 	var usec := Time.get_ticks_usec() - t
 	_sample(copy_usec, usec)
 	if fighting:
-		fight_copy_usec += usec
-		fight_copies += 1
+		fight_copy_usec.append(usec)
 	_live_digests.clear()
 	rollbacks += 1
 	var to := s.frame
