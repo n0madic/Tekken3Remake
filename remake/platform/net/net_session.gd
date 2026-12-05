@@ -52,6 +52,7 @@ var config: NetProtocol.Start
 ## The agreed configuration (delay and language decided), from STARTING on; null before.
 var start_message: NetProtocol.Start
 var frame := 0                             ## the next frame `advance` delivers
+var ready_sent := false                    ## `ready` was called: the owner built the session's flow
 
 var _transport: NetTransport
 var _now := 0
@@ -64,7 +65,6 @@ var _rtt := 0.0                            ## averaged round trip
 var _last_echo := 0
 var _peer_ping := 0                        ## the other side's last ping and when it arrived
 var _peer_ping_at := 0
-var _ready_sent := false
 var _ready_digest := 0
 var _ready_at := 0
 var _peer_ready := false
@@ -122,6 +122,8 @@ func poll(now_ms: int) -> void:
 		match _transport.state:
 			NetTransport.State.CONNECTED:
 				_enter_handshake()
+				if state == State.ENDED:
+					return
 			NetTransport.State.FAILED, NetTransport.State.CLOSED:
 				_finish(EndReason.FAILED, _transport.error_text if _transport.error_text else "connection failed")
 				return
@@ -154,9 +156,9 @@ func poll(now_ms: int) -> void:
 ## Called in STARTING once the flow is built from `start_message`: sends READY with its digest.
 ## RUNNING once the other side's READY is here with the same digest, DESYNC if it differs.
 func ready(start_digest: int) -> void:
-	if state != State.STARTING or _ready_sent:
+	if state != State.STARTING or ready_sent:
 		return
-	_ready_sent = true
+	ready_sent = true
 	_ready_digest = start_digest
 	_ready_at = _now
 	var m := NetProtocol.Ready.new()
@@ -227,7 +229,7 @@ func should_skip_tick() -> bool:
 func stalled_ms() -> int:
 	if state == State.RUNNING and _stall_since >= 0:
 		return _now - _stall_since
-	if state == State.STARTING and _ready_sent:
+	if state == State.STARTING and ready_sent:
 		return _now - _ready_at
 	return 0
 
@@ -289,7 +291,12 @@ func _finish(reason: EndReason, detail: String) -> void:
 func _enter_handshake() -> void:
 	_last_receive_ms = _now
 	state = State.HANDSHAKE
-	_transport.send_reliable(NetProtocol.encode(hello))
+	var bytes := NetProtocol.encode(hello)
+	if bytes.is_empty():
+		# The other side would drop an empty HELLO and wait for one forever.
+		end(EndReason.FAILED, "this game's data cannot be described to the other side")
+		return
+	_transport.send_reliable(bytes)
 	_send_input()
 
 
@@ -327,7 +334,7 @@ func _send_start() -> void:
 
 
 func _check_ready() -> void:
-	if not (_ready_sent and _peer_ready):
+	if not (ready_sent and _peer_ready):
 		return
 	if _ready_digest != _peer_ready_digest:
 		end(EndReason.DESYNC, "the start states differ")
@@ -451,7 +458,9 @@ func _on_input(m: NetProtocol.InputFrames) -> bool:
 ## A round trip from the echo of one of this side's pings (the other side adds how long it held
 ## it), and the other side's ping to echo.
 func _on_ping(m: NetProtocol.InputFrames) -> void:
-	if m.ping_ms != 0:
+	# Only a later ping: a duplicated or held-back packet's older one would make the echo old and
+	# the other side's round trip long by the time it was held back.
+	if m.ping_ms != 0 and (_peer_ping == 0 or _newer(m.ping_ms, _peer_ping)):
 		_peer_ping = m.ping_ms
 		_peer_ping_at = _now
 	if m.echo_ms == 0 or not _newer(m.echo_ms, _last_echo):

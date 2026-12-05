@@ -105,15 +105,16 @@ func set_playback(on: bool) -> void:
 		layout()
 
 
-## The shoulder buttons to show (pad bits): those player 1's key configuration gives an action (by
+## The shoulder buttons to show (pad bits): those the touch player's key configuration gives an
+## action (player 1's; a netplay session's side, InputRouter.solo_player, on the other machine; by
 ## default the game leaves all four unused), all four on the KEY CONFIGURATION page itself, where
 ## an unused one has to be pressed to be given an action.
-static func shoulders_shown(flow: GameFlow) -> int:
+static func shoulders_shown(flow: GameFlow, player := 0) -> int:
 	if flow.state == GameFlow.State.OPTIONS and flow.options.page == OptionsScreen.PAGE_KEYS:
 		return PadState.L1 | PadState.L2 | PadState.R1 | PadState.R2
 	var bits := 0
 	for button: int in [0, 1, 2, 3]:            # L2 R2 L1 R1: pad bits 1 << button
-		if flow.progress.button_assigned(0, button):
+		if flow.progress.button_assigned(player, button):
 			bits |= 1 << button
 	return bits
 

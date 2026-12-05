@@ -3,6 +3,7 @@ extends TestSuite
 ## real time: each wait is bounded, and the suite is skipped where UDP cannot be bound.
 
 const WAIT_MS := 3000
+const RESOLVE_WAIT_MS := 10000             ## an unknown name's lookup (the system's resolver)
 const SLEEP_MS := 1
 
 
@@ -61,6 +62,35 @@ func test_join_failures() -> void:
 	expect_equal(nobody.join("", 31313), ERR_CANT_RESOLVE, "no address")
 	expect_equal(nobody.state, NetTransport.State.FAILED)
 	expect(not nobody.error_text.is_empty(), "a reason")
+
+
+## A name is looked up in the background: `join` returns at once, CONNECTING, and the connection
+## follows the lookup; a name that does not resolve fails the same way, from `poll`.
+func test_join_by_name() -> void:
+	var host := _host()
+	if host == null:
+		return
+	var client := EnetTransport.new()
+	expect_equal(client.join("localhost", host.local_port()), OK, "join returns at once")
+	expect_equal(client.state, NetTransport.State.CONNECTING, "while the name resolves")
+	var pair: Array[EnetTransport] = [host, client]
+	_pump(pair, func(_r: Array[Array]) -> bool:
+		return host.state == NetTransport.State.CONNECTED and client.state == NetTransport.State.CONNECTED)
+	expect_equal(client.state, NetTransport.State.CONNECTED, "connected by name")
+	client.close()
+	host.close()
+	var nowhere := EnetTransport.new()
+	expect_equal(nowhere.join("nowhere.invalid", 31313), OK, "a lookup started")
+	var until := Time.get_ticks_msec() + RESOLVE_WAIT_MS
+	while nowhere.state == NetTransport.State.CONNECTING and Time.get_ticks_msec() < until:
+		nowhere.poll()
+		OS.delay_msec(SLEEP_MS)
+	if nowhere.state == NetTransport.State.CONNECTING:
+		nowhere.close()
+		skip("the system's resolver did not answer within %d ms" % RESOLVE_WAIT_MS)
+		return
+	expect_equal(nowhere.state, NetTransport.State.FAILED, "an unknown name fails")
+	expect(nowhere.error_text.contains("nowhere.invalid"), "naming it: %s" % nowhere.error_text)
 
 
 func test_two_sessions_over_enet() -> void:

@@ -192,6 +192,10 @@ func test_key_configuration_shows_every_shoulder() -> void:
 	expect_equal(TouchControls.shoulders_shown(flow), all, "the key configuration page")
 	flow.state = GameFlow.State.MENU
 	expect_equal(TouchControls.shoulders_shown(flow), 0, "left the options")
+	# The touch player's own configuration: a netplay session's client plays player 2.
+	flow.progress.set_button_action(1, 2, flow.progress.button_action(0, 4))   # player 2's L1: △'s action
+	expect_equal(TouchControls.shoulders_shown(flow), 0, "player 1's has none")
+	expect_equal(TouchControls.shoulders_shown(flow, 1), PadState.L1, "player 2's L1")
 
 
 ## Only the shoulder buttons the key configuration uses are shown; the others leave their places

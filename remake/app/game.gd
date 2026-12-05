@@ -109,6 +109,7 @@ var _pause_owed := false                   ## the window lost focus in a fight: 
 var net_start: NetProtocol.Start           ## the netplay session this scene plays (null offline)
 var _net_frames := -1                      ## `--net-frames`: session frames before this side quits
 var _net_sampled := -1                     ## the session frame whose word the last tick recorded
+var _net_escape := false                   ## an Escape on an open pause menu not yet in a recorded word
 var _net_waiting := false                  ## "Waiting for opponent…" shows
 var _message_until := -1                   ## when the message line hides (Time.get_ticks_msec(), −1: never)
 var _net_replay: NetLog                    ## `--net-replay`: the session log played
@@ -282,10 +283,15 @@ func _net_replay_start() -> NetProtocol.Start:
 	return m
 
 
-## After a session: this side's own progress again, at the main menu (through the transition
-## screen, as a memory card switch goes), with the reason the session ended.
+## After a session: this side's own progress again (as the offline game left it, unsaved changes
+## included; else the memory card's), at the main menu (through the transition screen, as a memory
+## card switch goes), with the reason the session ended.
 func _return_from_session() -> void:
-	card.load_into(flow.progress)
+	var kept := Net.take_offline_progress()
+	if kept.is_empty():
+		card.load_into(flow.progress)
+	else:
+		flow.progress.load_save_data(kept)
 	flow.progress.card_read = 1
 	flow.region.loaded_mode_overlay = 0xFF
 	flow.goto_transition(GameFlow.State.MENU)
@@ -385,6 +391,13 @@ func _enbu_assets() -> EnbuAssets:
 	if enbu_assets == null:
 		enbu_assets = EnbuAssets.load_from(Assets.path(""))
 	return enbu_assets
+
+
+## An offline game that leaves for a netplay session (Net loads the scene again): its progress, not
+## all of it saved on the card, waits in Net for the game after the session.
+func _exit_tree() -> void:
+	if net_start == null and flow != null and Net.in_session():
+		Net.offline_progress = flow.progress.save_data()
 
 
 func _notification(what: int) -> void:
@@ -519,7 +532,7 @@ func _physics_process(_delta: float) -> void:
 	Pads.back_allowed = flow.state != GameFlow.State.MENU or settings_view.visible
 	settings_button.visible = _settings_allowed() and not settings_view.visible
 	settings_button.place(touch.top_left_free if touch.visible else Rect2())
-	touch.set_shoulders(TouchControls.shoulders_shown(flow))
+	touch.set_shoulders(TouchControls.shoulders_shown(flow, maxi(Pads.solo_player, 0)))
 	touch.set_playback(_playback())
 	if _net_replay != null:
 		_net_replay_tick()
@@ -727,14 +740,17 @@ func _net_replay_tick() -> void:
 
 ## This side's word for the session: its player's pad (every local device), or the pad script's
 ## column; a tap and the focus pause as Start where the game takes one; Escape on an open pause menu.
-## The tap and the pause are spent only on a tick whose word the session records (`records`).
+## The tap, the pause, an Escape and the pad script's lines are spent only on a tick whose word the
+## session records (`records`); on a stalled tick the session keeps the word it has.
 func _net_word(player: int, records: bool) -> int:
+	# Escape is a one-tick press: one during a stall waits for the next recorded word.
+	_net_escape = _net_escape or (Pads.escape_pressed and flow.pause_menu_open())
+	if not records:
+		return 0
 	var word := Pads.held[player]
 	if not _pad_script.is_empty():
 		var scripted: Vector2i = _pad_script.pop_front()
 		word = scripted.x if player == 0 else scripted.y
-	if not records:
-		return word
 	if _tap:
 		if flow.tap_pad() >= 0:
 			word |= PadState.START
@@ -742,8 +758,9 @@ func _net_word(player: int, records: bool) -> int:
 	if _pause_owed and flow.state == GameFlow.State.FIGHT and flow.pause_pad() >= 0:
 		word |= PadState.START
 		_pause_owed = false
-	if Pads.escape_pressed and flow.pause_menu_open():
+	if _net_escape and flow.pause_menu_open():
 		word |= NetProtocol.ESCAPE_BIT
+	_net_escape = false
 	return word
 
 

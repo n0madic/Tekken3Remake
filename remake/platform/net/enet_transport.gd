@@ -18,6 +18,9 @@ var connection: ENetConnection
 var peer: ENetPacketPeer
 var _hosting := false
 var _linger_until := -1                     ## Time.get_ticks_msec() bound of a closing connection
+var _resolving := IP.RESOLVER_INVALID_ID    ## the resolver queue item of the name `join` looks up
+var _join_name := ""
+var _join_port := 0
 
 
 ## Listens for one peer on `port` (all interfaces). Returns the error and sets `error_text` and
@@ -33,13 +36,24 @@ func host(port: int) -> Error:
 	return OK
 
 
-## Connects to `address` (a name or an IP; resolving a name blocks) at `port`; CONNECTED once the
-## host answers, FAILED when the name does not resolve or the host does not answer within
-## PEER_TIMEOUT_MS.
+## Connects to `address` (a name or an IP) at `port`; CONNECTED once the host answers, FAILED when
+## the name does not resolve or the host does not answer within PEER_TIMEOUT_MS. A name is looked
+## up in the background (IP's resolver queue): the connection starts from `poll` once it resolves.
 func join(address: String, port: int) -> Error:
-	var ip := address if address.is_valid_ip_address() else IP.resolve_hostname(address)
-	if ip.is_empty():
+	if address.is_empty():
+		return _fail("cannot resolve ''", ERR_CANT_RESOLVE)
+	state = State.CONNECTING
+	if address.is_valid_ip_address():
+		return _connect(address, port)
+	_resolving = IP.resolve_hostname_queue_item(address)
+	if _resolving == IP.RESOLVER_INVALID_ID:
 		return _fail("cannot resolve '%s'" % address, ERR_CANT_RESOLVE)
+	_join_name = address
+	_join_port = port
+	return OK
+
+
+func _connect(ip: String, port: int) -> Error:
 	connection = ENetConnection.new()
 	var err := connection.create_host(1, CHANNELS)
 	if err != OK:
@@ -50,7 +64,6 @@ func join(address: String, port: int) -> Error:
 		_destroy()
 		return _fail("cannot connect to %s:%d" % [ip, port], ERR_CANT_CONNECT)
 	peer.set_timeout(PEER_TIMEOUT_LIMIT, PEER_TIMEOUT_MS, PEER_TIMEOUT_MS)
-	state = State.CONNECTING
 	return OK
 
 
@@ -69,6 +82,8 @@ func send_unreliable(bytes: PackedByteArray) -> void:
 
 func poll() -> Array[PackedByteArray]:
 	var packets: Array[PackedByteArray] = []
+	if _resolving != IP.RESOLVER_INVALID_ID:
+		_poll_resolve()
 	if connection == null:
 		return packets
 	if _linger_until >= 0:
@@ -96,16 +111,35 @@ func poll() -> Array[PackedByteArray]:
 
 
 func close() -> void:
-	if connection == null:
-		return
-	if peer != null and state == State.CONNECTED:
-		peer.peer_disconnect_later()
-		connection.flush()
-		_linger_until = Time.get_ticks_msec() + LINGER_MS
-	else:
-		_destroy()
+	_stop_resolving()
+	if connection != null:
+		if peer != null and state == State.CONNECTED:
+			peer.peer_disconnect_later()
+			connection.flush()
+			_linger_until = Time.get_ticks_msec() + LINGER_MS
+		else:
+			_destroy()
 	if state == State.CONNECTING or state == State.CONNECTED:
 		state = State.CLOSED
+
+
+## The name lookup of `join`: the connection starts once it is done, FAILED when it fails.
+func _poll_resolve() -> void:
+	var status := IP.get_resolve_item_status(_resolving)
+	if status == IP.RESOLVER_STATUS_WAITING:
+		return
+	var ip := IP.get_resolve_item_address(_resolving) if status == IP.RESOLVER_STATUS_DONE else ""
+	_stop_resolving()
+	if ip.is_empty():
+		_fail("cannot resolve '%s'" % _join_name, ERR_CANT_RESOLVE)
+	else:
+		_connect(ip, _join_port)
+
+
+func _stop_resolving() -> void:
+	if _resolving != IP.RESOLVER_INVALID_ID:
+		IP.erase_resolve_item(_resolving)
+		_resolving = IP.RESOLVER_INVALID_ID
 
 
 func _send(channel: int, bytes: PackedByteArray, flags: int) -> void:

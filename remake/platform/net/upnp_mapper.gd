@@ -3,10 +3,10 @@ extends RefCounted
 ## The host's UDP port forwarded on the router by UPnP, so that a player on the internet can join
 ## without a manual port forwarding: the gateway's discovery and the mapping in a Thread (UPNP's
 ## calls block for seconds), the router's external address for the status line, and the mapping's
-## removal when hosting ends. A failure is not fatal: the host still waits on its port, and the
-## status tells the player to forward it by hand. The mapping is leased for LEASE_S seconds so
-## that a crashed game leaves none behind for long (routers that take only permanent leases get
-## one).
+## removal when hosting ends, in a Thread too. A failure is not fatal: the host still waits on its
+## port, and the status tells the player to forward it by hand. The mapping is leased for LEASE_S
+## seconds so that a crashed game leaves none behind for long (routers that take only permanent
+## leases get one).
 
 enum State { IDLE, WORKING, MAPPED, FAILED }
 
@@ -23,9 +23,11 @@ var error_text := ""                    ## for the log: why the mapping failed
 var _thread: Thread
 var _upnp: UPNP
 var _closing := false                   ## closed while the Thread works: its mapping is removed when it ends
+var _removal: Thread                    ## removes the last mapping
 
 
-## Starts mapping `p` (an earlier mapping is removed first, waiting for its Thread).
+## Starts mapping `p` (an earlier mapping is removed first, waiting for its Threads: the removal
+## must not follow the new mapping on the router).
 func open(p: int) -> void:
 	close(true)
 	port = p
@@ -36,12 +38,14 @@ func open(p: int) -> void:
 	_thread.start(_map.bind(p))
 
 
-## Collects the Thread's result once it has finished; call it every frame.
+## Collects the Threads' results once they have finished; call it every frame.
 func poll() -> void:
 	if _thread != null and not _thread.is_alive():
 		_collect()
 		if _closing:
 			close()
+	if _removal != null and not _removal.is_alive():
+		_finish_removal()
 
 
 ## Waits for the Thread and takes its result.
@@ -61,8 +65,9 @@ func _collect() -> void:
 	Log.info("UPnP: UDP port %d forwarded, external address %s" % [port, external_address])
 
 
-## Removes the mapping. A discovery still running is left to end (`poll` removes its mapping then)
-## unless `wait` (at most DISCOVER_TIMEOUT_MS and the router's answers: the application ends).
+## Removes the mapping, in a Thread. A discovery still running is left to end (`poll` removes its
+## mapping then) unless `wait`, which also waits for the removal (at most DISCOVER_TIMEOUT_MS and
+## the router's answers: the application ends, or a new mapping follows).
 func close(wait := false) -> void:
 	state = State.IDLE
 	if _thread != null:
@@ -72,11 +77,23 @@ func close(wait := false) -> void:
 		_collect()
 	_closing = false
 	if _upnp != null:
-		var err := _upnp.delete_port_mapping(port, PROTOCOL)
-		if err != UPNP.UPNP_RESULT_SUCCESS:
-			Log.warning("UPnP: removing the mapping of port %d failed (%d)" % [port, err])
+		_finish_removal()
+		_removal = Thread.new()
+		_removal.start(_unmap.bind(_upnp, port))
 		_upnp = null
+	if wait:
+		_finish_removal()
 	state = State.IDLE
+
+
+## Waits for the removal Thread and logs its failure.
+func _finish_removal() -> void:
+	if _removal == null:
+		return
+	var result: PackedInt32Array = _removal.wait_to_finish()
+	_removal = null
+	if result[0] != UPNP.UPNP_RESULT_SUCCESS:
+		Log.warning("UPnP: removing the mapping of port %d failed (%d)" % [result[1], result[0]])
 
 
 ## The Thread's work: the gateway, the mapping, the external address ({"upnp", "address"}), or
@@ -95,3 +112,8 @@ static func _map(p: int) -> Dictionary:
 	if err != UPNP.UPNP_RESULT_SUCCESS:
 		return {"error": "the gateway refused the mapping (%d)" % err}
 	return {"upnp": upnp, "address": upnp.query_external_address()}
+
+
+## The removal Thread's work: [the router's result, the port].
+static func _unmap(upnp: UPNP, p: int) -> PackedInt32Array:
+	return PackedInt32Array([upnp.delete_port_mapping(p, PROTOCOL), p])

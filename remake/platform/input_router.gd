@@ -321,7 +321,13 @@ func device_name(player: int) -> String:
 
 ## Motor levels of a player's pad for this frame: small motor on/off, large 0–255.
 func set_motors(player: int, small_on: bool, large: int) -> void:
-	rumble.set_motors(devices[player], small_on, large)
+	if solo_player < 0:
+		rumble.set_motors(devices[player], small_on, large)
+	elif player == solo_player:
+		# A netplay session: every local device plays this side's player; the other's motors are
+		# on the other machine.
+		for device: int in devices:
+			rumble.set_motors(device, small_on, large)
 
 
 func _on_joy_connection_changed(device: int, connected: bool) -> void:

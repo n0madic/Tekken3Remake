@@ -394,11 +394,16 @@ func test_network_tab() -> void:
 	Pads.devices = devices
 	Pads.held = held
 
+	# Never UPnP from a test: it would ask the owner's router for a mapping.
+	var use_upnp := Net.use_upnp
+	Settings.set_value("net_upnp", false)
 	view._change(host, 1)
 	expect(Net.hosting(), "Host a game hosts")
+	expect(not Net.use_upnp, "with the UPnP setting")
 	view.close()
 	expect_equal(Net.phase(), NetPlay.Phase.IDLE, "closing the screen stops hosting")
 	view.free()
+	Net.use_upnp = use_upnp
 	Settings.values = saved
 	Settings._dirty = false
 

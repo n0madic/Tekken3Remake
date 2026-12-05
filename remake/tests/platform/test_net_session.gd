@@ -403,6 +403,33 @@ func test_malformed_packets() -> void:
 	expect_equal(session.end_reason, NetSession.EndReason.PROTOCOL, "31 malformed packets in a row")
 
 
+## A held-back or duplicated INPUT carries an older ping: the echo keeps the latest one, or the
+## other side would measure the round trip long by the time the packet was held back.
+func test_older_ping_is_not_echoed() -> void:
+	var link := LoopbackTransport.Link.new()
+	var ends := LoopbackTransport.pair(link)
+	var session := NetSession.new(ends[0], true, _hello(), _config())
+	session.begin(0)
+	session.poll(0)
+	ends[1].poll()
+	for ping: int in [500, 300]:
+		var m := NetProtocol.InputFrames.new()
+		m.ping_ms = ping
+		ends[1].send_unreliable(NetProtocol.encode(m))
+	session.poll(0)
+	expect_equal(session._peer_ping, 500, "the later ping kept")
+
+
+## A HELLO that does not fit the protocol (here a source name too long) ends the session at once
+## instead of leaving both sides waiting for it.
+func test_unencodable_hello_fails() -> void:
+	var net := _net(LoopbackTransport.Link.new(), _hello(2, 3, "a source name over sixteen characters"))
+	expect(net.run_until(net.both.bind(NetSession.State.ENDED), 200), "both sides end")
+	for side: TestSide in net.sides():
+		expect_equal(side.session.end_reason, NetSession.EndReason.FAILED, "player %d: failed" % (side.session.local_player + 1))
+	expect(net.host.session.end_detail.contains("data"), "the reason: %s" % net.host.session.end_detail)
+
+
 func test_connection_failures() -> void:
 	var link := LoopbackTransport.Link.new()
 	link.refuse = "connection refused"

@@ -4,13 +4,15 @@ extends TestSuite
 ## settings, and starts VS MODE as the bare flow does (the client's READY with that flow's digest
 ## runs the session); it steps only on the ticks the session gives a frame (and then does not
 ## interpolate), says it waits for the other player during a stall, and ends the session when VS
-## MODE is left. After a session the offline game opens at the main menu with the reason.
+## MODE is left. After a session the offline game opens at the main menu with the reason and the
+## progress it left with.
 
 const SEED := 4321
 const TICK_MS := 17
 const HANDSHAKE_TICKS := 300
 const PLAY_TICKS := 40
 const STALL_TICKS := 60                 ## past NetSession.WAIT_MESSAGE_MS
+const KEPT_UNLOCKED := 0x2A5A            ## an unlock mask no card starts with
 
 
 var _link: LoopbackTransport.Link
@@ -87,11 +89,17 @@ func test_return_from_session() -> void:
 	Net.end_reason = NetSession.EndReason.LOST
 	Net.connect_error = ""
 	Net._returning = true
+	# The offline game's progress as it left for the session (not all of it saved on the card).
+	var kept := GameProgress.new()
+	kept.unlocked = KEPT_UNLOCKED
+	Net.offline_progress = kept.save_data()
 	var game := (load("res://app/game.gd") as GDScript).new() as Node
 	tree.root.add_child(game)
 	var flow := game.get("flow") as GameFlow
 	var message := game.get("message") as Label
 	expect(game.get("net_start") == null, "offline")
+	expect_equal(flow.progress.unlocked, KEPT_UNLOCKED, "the offline progress comes back, not the card's")
+	expect(Net.offline_progress.is_empty(), "taken once")
 	expect_equal(flow.state, GameFlow.State.TRANSITION, "through the transition screen")
 	expect_equal(flow.progress.transition_target, GameFlow.State.MENU, "to the main menu")
 	expect(flow.data.menu_entries.any(func(e: FlowData.MenuEntry) -> bool: return e.mode == MainMenu.MODE_EXIT),

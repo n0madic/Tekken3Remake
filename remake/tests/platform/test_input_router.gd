@@ -222,3 +222,20 @@ func test_solo_player_takes_every_device() -> void:
 	router._physics_process(0.0)
 	expect_equal(router.held, PackedInt32Array([PadState.CROSS, 0]), "off: the device plays its own player again")
 	router.free()
+
+
+## In a session the session player's motors run on every local device, the other player's on none
+## (they are on the other machine).
+func test_solo_player_motors() -> void:
+	var router := InputRouter.new()
+	router.devices = PackedInt32Array([0, 1])
+	router.solo_player = 1
+	router.set_motors(0, true, 200)
+	expect(router.rumble._levels.is_empty(), "the other player's motors stay off here")
+	router.set_motors(1, true, 200)
+	expect_equal(router.rumble._levels.keys(), [0, 1], "this side's player shakes both local pads")
+	router.solo_player = -1
+	router.rumble._levels.clear()
+	router.set_motors(0, true, 200)
+	expect_equal(router.rumble._levels.keys(), [0], "off: each player's own pad")
+	router.free()

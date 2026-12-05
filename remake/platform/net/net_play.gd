@@ -39,6 +39,9 @@ var hosting_role := false                  ## the last `host` or `join` was a ho
 var end_reason := NetSession.EndReason.NONE   ## the last session's end, for the message after it
 var end_detail := ""
 var ended_by_peer := false
+## The offline game's progress (GameProgress.save_data()) as it left for a session, unsaved changes
+## included; the game takes it back after the session (`take_offline_progress`).
+var offline_progress := PackedByteArray()
 var _hello: NetProtocol.Hello
 var _digest_thread: Thread
 var _queued := Callable()                  ## the host or join waiting for the data digest
@@ -160,6 +163,13 @@ func take_return() -> bool:
 	var returning := _returning
 	_returning = false
 	return returning
+
+
+## The offline progress kept over the session (empty when none was handed over); asked once.
+func take_offline_progress() -> PackedByteArray:
+	var kept := offline_progress
+	offline_progress = PackedByteArray()
+	return kept
 
 
 ## Why the last session or attempt ended, for the player (empty when this side cancelled it).
@@ -329,5 +339,8 @@ func _finish() -> void:
 	if _in_game:
 		_in_game = false
 		_returning = true
-		get_tree().change_scene_to_file.call_deferred(GAME_SCENE)
+		# A game scene that never took the session (no READY) is still on its way from START: it
+		# finds no session and returns by itself; loading another would throw that return away.
+		if s.ready_sent:
+			get_tree().change_scene_to_file.call_deferred(GAME_SCENE)
 	changed.emit()
