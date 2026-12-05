@@ -357,6 +357,9 @@ func test_network_tab() -> void:
 		expect(view.shown(i), "%s shown" % SettingsView.ROWS[i][0])
 	Settings.set_value("net_delay", "3")
 	expect_equal(view.value_text("net_delay"), tr("SETTINGS_VALUE_FRAMES") % 3, "a delay in frames")
+	var rollback := SettingsView.ROWS.find(["net_rollback", "SETTINGS_NET_ROLLBACK_HELP"])
+	expect(view._is_setting(rollback) and view.shown(rollback), "Rollback is a setting of the tab")
+	expect_equal((GameSettings.SCHEMA["net_rollback"] as Array)[0], true, "on by default")
 
 	Settings.set_value("net_address", "")
 	view._change(join, 1)

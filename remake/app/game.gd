@@ -35,7 +35,8 @@ extends GameShell
 ## conversion: they read the PlayStation's data). In a netplay session `--pads` gives this side's
 ## word (its player's column) and `--net-frames=<n>` ends the session and quits after n confirmed frames (or
 ## quits as soon as the session ends);
-## `--host`, `--join`, `--net-delay` and `--net-log` are the autoload Net's. `--net-replay=<log>`
+## `--host`, `--join`, `--net-delay`, `--net-rollback`, `--net-lag` and `--net-log` are the autoload
+## Net's. `--net-replay=<log>`
 ## plays a session's log (NetLog) offline, as that session's flow, and compares its state digests
 ## with the log's checkpoints (the first difference is logged; a desync on one machine), then quits.
 ## `--bench-net[=frames]` runs netplay's self-test (NetBench) for that many fight steps, logs the
@@ -359,6 +360,7 @@ func _net_config() -> NetProtocol.Start:
 	m.seed = options.seed if options.seed >= 0 else Time.get_ticks_usec() & 0x7FFFFFFF
 	m.english = Settings.text("game_texts") == "english"
 	m.rules = RuleSet.with_gameplay_fixes().to_bits() if Settings.flag("gameplay_fixes") else 0
+	m.rollback = Settings.flag("net_rollback")
 	if flow != null:
 		m.progress = flow.progress.save_data()
 	return m

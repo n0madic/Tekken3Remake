@@ -52,6 +52,7 @@ const SCHEMA := {
 	"net_address": ["", [""]],
 	"net_port": ["", [""]],
 	"net_delay": ["auto", ["auto", "1", "2", "3", "4", "5", "6", "7", "8"]],
+	"net_rollback": [true, [true, false]],
 	"net_upnp": [true, [true, false]],
 }
 ## The keys of the two keyboard layouts (InputRouter.layouts), kept apart from SCHEMA as

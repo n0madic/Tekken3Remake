@@ -7,13 +7,13 @@ extends Node
 ## offline game goes on at the main menu with a message why.
 ##
 ## Each physics tick, before the game's (priority -90; the pads are read at -100), it polls the
-## session: packets in, pings and keepalives out, timeouts. The game then calls `session.advance`
-## with its word. The converted data's digest for HELLO (SimDataDigest) is computed once, in a
-## Thread, the first time a session is asked for, and the self-test (NetBench) times the
-## simulation in another meanwhile; UPnP forwards the host's port, also in a Thread.
+## session: packets in, pings and keepalives out, timeouts. The game then gives NetRollback its
+## word. The converted data's digest for HELLO (SimDataDigest) is computed once, in a Thread, the
+## first time a session is asked for, and the self-test (NetBench) times the simulation and its
+## state copy in another meanwhile (HELLO's prediction); UPnP forwards the host's port, also in a
+## Thread.
 ##
-## TODO: stage 2 (remake-plan.md#netplay): rollback in the fights (predicted remote input, state
-## snapshots, re-simulation) and a WebRTC transport for the web builds.
+## TODO: stage 3 (remake-plan.md#netplay): a WebRTC transport for the web builds.
 
 signal changed                             ## the status shown on the Network tab changed
 
@@ -31,6 +31,8 @@ var upnp := UpnpMapper.new()
 var use_upnp := true                       ## forward the host's port by UPnP
 var forced_delay := 0                      ## input delay in frames, 0 = from the round trip
 var log_path := LOG_PATH                   ## where the finished session's log goes
+var lag_ms := 0                            ## `--net-lag`: the delay of what this side sends
+var lag_loss := 0.0                        ## `--net-lag`: the share of its input packets lost
 ## The game's START template for a host: () -> NetProtocol.Start (seed, english, rules, progress).
 var host_config: Callable
 var port := 0                              ## the port hosted on or joined
@@ -64,6 +66,9 @@ func _ready() -> void:
 
 ## `--host[=port]`, `--join=address[:port]`, `--net-delay=<n>`, `--net-log=<file>`: a session from
 ## the command line (tests, two windows on one machine), started once the game is up; without UPnP.
+## `--net-rollback=<on|off>` sets the Rollback setting for the session (never saved);
+## `--net-lag=<ms>[,<loss>]` delays what this side sends and loses that share of its input
+## packets (LagTransport), so two processes on one machine see a real network.
 func _parse_arguments(args: PackedStringArray) -> void:
 	var start := Callable()
 	for arg in args:
@@ -77,6 +82,15 @@ func _parse_arguments(args: PackedStringArray) -> void:
 			forced_delay = clampi(value.to_int(), 0, NetProtocol.MAX_DELAY)
 		elif arg.begins_with("--net-log="):
 			log_path = value
+		elif arg.begins_with("--net-rollback="):
+			Settings.session["net_rollback"] = value != "off"
+		elif arg.begins_with("--net-lag="):
+			var lag := LagTransport.parse(value)
+			if lag.is_empty():
+				Log.warning("netplay: --net-lag=%s is not <ms>[,<loss>]" % value)
+			else:
+				lag_ms = lag[0] as int
+				lag_loss = lag[1] as float
 	if start.is_valid():
 		use_upnp = false
 		start.call_deferred()
@@ -294,6 +308,14 @@ func _poll_digest() -> void:
 		then.call()
 
 
+## `transport` behind `--net-lag`'s delay and losses, when asked for.
+func _lagged(transport: NetTransport) -> NetTransport:
+	if lag_ms == 0 and lag_loss == 0.0:
+		return transport
+	Log.info("netplay: sending %d ms late, losing %.0f%% of the input packets (--net-lag)" % [lag_ms, lag_loss * 100.0])
+	return LagTransport.new(transport, lag_ms, lag_loss)
+
+
 func _open_host() -> void:
 	if not _valid_port():
 		return
@@ -302,7 +324,7 @@ func _open_host() -> void:
 		_fail(transport.error_text)
 		return
 	var config: NetProtocol.Start = host_config.call() if host_config.is_valid() else NetProtocol.Start.new()
-	_begin(NetSession.new(transport, true, _hello, config))
+	_begin(NetSession.new(_lagged(transport), true, _hello, config))
 	if use_upnp:
 		upnp.open(port)
 	Log.info("netplay: hosting on UDP port %d" % port)
@@ -315,7 +337,7 @@ func _open_join() -> void:
 	if transport.join(address, port) != OK:
 		_fail(transport.error_text)
 		return
-	_begin(NetSession.new(transport, false, _hello))
+	_begin(NetSession.new(_lagged(transport), false, _hello))
 	Log.info("netplay: joining %s:%d" % [address, port])
 
 

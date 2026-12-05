@@ -46,6 +46,7 @@ const ROWS := [
 	["SETTINGS_NETWORK", ""], ["net_host", "SETTINGS_NET_HOST_HELP"], ["net_port", "SETTINGS_NET_PORT_HELP"],
 	["net_upnp", "SETTINGS_NET_UPNP_HELP"], ["net_address", "SETTINGS_NET_ADDRESS_HELP"],
 	["net_join", "SETTINGS_NET_JOIN_HELP"], ["net_delay", "SETTINGS_NET_DELAY_HELP"],
+	["net_rollback", "SETTINGS_NET_ROLLBACK_HELP"],
 	["back", ""],
 ]
 const TABS := ["SETTINGS_TAB_GAME", "SETTINGS_TAB_OPERATOR", "SETTINGS_TAB_CONTROLS", "SETTINGS_TAB_NETWORK"]

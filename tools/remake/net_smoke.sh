@@ -7,9 +7,12 @@
 #
 #   tools/remake/net_smoke.sh
 #
-# FRAMES (default 1800), PORT (31399), OUT (a new temporary folder: the logs, pad script and the
-# games' output), GODOT as for run_tests.sh. Needs a converted game (remake/imported). The games
-# run with `--fresh`: they read and write no memory card, and change no setting.
+# MODE rollback (default: both sides predict, and each sends LAG late so that predictions fail and
+# are corrected; the games' logs must count rollbacks) or lockstep. LAG (default 40,0.05: 40 ms
+# and 5 % of the input packets lost, `--net-lag`), FRAMES (1800), PORT (31399), OUT (a new
+# temporary folder: the logs, pad script and the games' output), GODOT as for run_tests.sh. Needs
+# a converted game (remake/imported). The games run with `--fresh`: they read and write no memory
+# card, and change no setting (`--net-rollback` holds for the session only).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -22,6 +25,13 @@ if [ -z "${GODOT:-}" ]; then
 	fi
 fi
 FRAMES=${FRAMES:-1800}
+MODE=${MODE:-rollback}
+LAG=${LAG:-40,0.05}
+case "$MODE" in
+	rollback) NET_OPTIONS="--net-rollback=on --net-lag=$LAG" ;;
+	lockstep) NET_OPTIONS="--net-rollback=off" ;;
+	*) echo "net_smoke: MODE is rollback or lockstep" >&2; exit 2 ;;
+esac
 PORT=${PORT:-31399}
 OUT=${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/net_smoke.XXXXXX")}
 mkdir -p "$OUT"
@@ -49,7 +59,8 @@ with open(path, "w") as f:
 EOF
 
 run() {
-	"$GODOT" --headless --path "$PROJECT" -- --fresh --net-frames="$FRAMES" --pads="$OUT/pads.txt" "$@"
+	# shellcheck disable=SC2086
+	"$GODOT" --headless --path "$PROJECT" -- --fresh --net-frames="$FRAMES" --pads="$OUT/pads.txt" $NET_OPTIONS "$@"
 }
 
 run --host="$PORT" --net-log="$OUT/host.bin" >"$OUT/host.out" 2>&1 &
@@ -65,9 +76,12 @@ if [ "$status" != 0 ]; then
 	exit 1
 fi
 
-python3 - "$OUT/host.bin" "$OUT/client.bin" "$FRAMES" <<'EOF'
+python3 - "$OUT/host.bin" "$OUT/client.bin" "$FRAMES" "$MODE" "$OUT/host.out" "$OUT/client.out" <<'EOF'
+import re
 import struct
 import sys
+
+LOG_VERSION = 2
 
 END_REASONS = ["NONE", "NORMAL", "QUIT", "LOST", "DESYNC", "INCOMPATIBLE", "PROTOCOL", "FAILED"]
 
@@ -89,10 +103,12 @@ def read_log(path):
 	magic, version, protocol = take("IHH")
 	if magic != 0x4C4E3354:
 		sys.exit("net_smoke: %s is no session log" % path)
+	if version != LOG_VERSION:
+		sys.exit("net_smoke: %s is a session log of version %d, not %d" % (path, version, LOG_VERSION))
 	log = {"source": blob(), "sim": blob()}
 	log["seed"], log["rules"], log["english"] = take("IIB")
 	log["progress"] = blob()
-	log["local"], log["delay"] = take("BB")
+	log["local"], log["delay"], log["rollback"] = take("BBB")
 	(frames,) = take("I")
 	log["pads"] = take("%dI" % (frames * 2))
 	(count,) = take("I")
@@ -103,9 +119,9 @@ def read_log(path):
 	return log
 
 
-host, client, frames = read_log(sys.argv[1]), read_log(sys.argv[2]), int(sys.argv[3])
+host, client, frames, mode = read_log(sys.argv[1]), read_log(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 problems = []
-for key in ["source", "sim", "seed", "rules", "english", "progress", "delay"]:
+for key in ["source", "sim", "seed", "rules", "english", "progress", "delay", "rollback"]:
 	if host[key] != client[key]:
 		problems.append("the sides' %s differ" % key)
 if (host["local"], client["local"]) != (0, 1):
@@ -127,7 +143,22 @@ for f in shared:
 		break
 if not shared:
 	problems.append("no checkpoint in common")
-print("net_smoke: delay %d, %d frames and %d checkpoints compared" % (host["delay"], common, len(shared)))
+if host["rollback"] != (mode == "rollback"):
+	problems.append("the session was %s, not %s" % ("rollback" if host["rollback"] else "lockstep", mode))
+# Each game logs its session's statistics as it quits (NetRollback.summary).
+rollbacks = []
+for name, path in [("host", sys.argv[5]), ("client", sys.argv[6])]:
+	found = re.search(r"netplay: (.*), (\d+) frames, (\d+) rollbacks \(deepest (\d+)\), (\d+) drifts", open(path).read())
+	if not found:
+		problems.append("the %s logged no session statistics" % name)
+		continue
+	print("net_smoke: %s: %s, %s rollbacks (deepest %s), %s drifts" % (name, found[1], found[3], found[4], found[5]))
+	rollbacks.append(int(found[3]))
+	if int(found[5]) != 0:
+		problems.append("the %s's live flow drifted" % name)
+if mode == "rollback" and len(rollbacks) == 2 and sum(rollbacks) == 0:
+	problems.append("no rollback on either side (LAG too small?)")
+print("net_smoke: %s, delay %d, %d frames and %d checkpoints compared" % (mode, host["delay"], common, len(shared)))
 if problems:
 	sys.exit("net_smoke: " + "; ".join(problems))
 EOF
