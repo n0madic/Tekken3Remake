@@ -6,14 +6,19 @@ extends Control
 ## ones beside them), Game options (the arcade build's operator settings, the cabinet's test menu
 ## page; a tab without a setting with choices in this build is not shown) and
 ## Controls (vibration, the touch controls and, where a keyboard can be at hand, the keys of the
-## two keyboard layouts: a pad picture per player with a field beside each button). The
+## two keyboard layouts: a pad picture per player with a field beside each button) and Network
+## (netplay, where the build offers it: host or join a VS MODE session, with the host's port,
+## UPnP, the address to join and the input delay; the status of the attempt under the rows). The
 ## directions move between the rows and fields by their places on the screen (up and down go on
 ## into the other column at a column's end); on a setting left
 ## and right (or Cross and Start) change it, Circle or Select (Esc) close the screen. Cross, Enter
 ## or a click on a field waits for the field's new key (Esc cancels, a gamepad button too). A
 ## click or tap on a row changes it too (on a volume's bar it sets the volume there, and a drag
 ## along the bar follows the finger), the cross at the panel's top right corner and a click or tap
-## outside the panel close it (the touch controls are hidden while it is open). Settings with a single choice in this build are not shown. The rows
+## outside the panel close it (the touch controls are hidden while it is open). The address and
+## port are typed in a text box (Cross, Enter or a tap opens it; Enter or Cross confirms, Esc or
+## Circle cancels; a gamepad's Up / Down change the character before the caret, Left / Right move
+## it, Square deletes). Closing the screen stops hosting or joining. Settings with a single choice in this build are not shown. The rows
 ## stand in two columns on landscape windows, in one on narrow ones. The interface strings are
 ## translated (app/translations).
 
@@ -38,19 +43,31 @@ const ROWS := [
 	["arcade_event_mode", "SETTINGS_ARCADE_EVENT_MODE_HELP"], ["arcade_hit_colour", "SETTINGS_ARCADE_HIT_COLOUR_HELP"],
 	["touch_controls", "SETTINGS_TOUCH_HELP"], ["touch_macros", "SETTINGS_MACROS_HELP"],
 	["touch_size", "SETTINGS_TOUCH_SIZE_HELP"], ["default_keys", "SETTINGS_DEFAULT_KEYS_HELP"],
+	["SETTINGS_NETWORK", ""], ["net_host", "SETTINGS_NET_HOST_HELP"], ["net_port", "SETTINGS_NET_PORT_HELP"],
+	["net_upnp", "SETTINGS_NET_UPNP_HELP"], ["net_address", "SETTINGS_NET_ADDRESS_HELP"],
+	["net_join", "SETTINGS_NET_JOIN_HELP"], ["net_delay", "SETTINGS_NET_DELAY_HELP"],
 	["back", ""],
 ]
-const TABS := ["SETTINGS_TAB_GAME", "SETTINGS_TAB_OPERATOR", "SETTINGS_TAB_CONTROLS"]
+const TABS := ["SETTINGS_TAB_GAME", "SETTINGS_TAB_OPERATOR", "SETTINGS_TAB_CONTROLS", "SETTINGS_TAB_NETWORK"]
 const GAME := 0
 const OPERATOR := 1
 const CONTROLS := 2
+const NETWORK := 3
 ## Each tab's first row; Back stands on all.
 static var tab_start := PackedInt32Array([0, ROWS.find(["SETTINGS_OPERATOR", ""]),
-	ROWS.find(["touch_controls", "SETTINGS_TOUCH_HELP"])])
+	ROWS.find(["touch_controls", "SETTINGS_TOUCH_HELP"]), ROWS.find(["SETTINGS_NETWORK", ""])])
 ## Each tab's first row of the second column.
 static var column_break := PackedInt32Array([ROWS.find(["SETTINGS_DISPLAY", ""]),
 	ROWS.find(["arcade_neutral_guard", "SETTINGS_ARCADE_NEUTRAL_GUARD_HELP"]),
-	ROWS.find(["touch_macros", "SETTINGS_MACROS_HELP"])])
+	ROWS.find(["touch_macros", "SETTINGS_MACROS_HELP"]), ROWS.find(["net_address", "SETTINGS_NET_ADDRESS_HELP"])])
+## The Network tab's buttons and text boxes (with their longest texts).
+const NET_ACTIONS := ["net_host", "net_join"]
+const NET_FIELDS := {"net_address": 253, "net_port": 5}
+const NET_PREFIX := "net_"
+## The characters a gamepad's Up / Down go through in a text box.
+const ADDRESS_CHARS := "0123456789.:abcdefghijklmnopqrstuvwxyz-"
+const PORT_CHARS := "0123456789"
+const STATUS_LINES := 4
 static var back_row := ROWS.size() - 1
 static var default_keys_row := ROWS.find(["default_keys", "SETTINGS_DEFAULT_KEYS_HELP"])
 ## The key fields beside a pad picture, top to bottom: its left side, then its right side.
@@ -138,6 +155,9 @@ var _panel := Rect2()
 var _close_rect := Rect2()             ## the cross at the panel's top right corner
 var _row := MIN_ROW
 var _suppress := true                  ## buttons held when the screen opened are ignored until released
+var editing := -1                      ## the text box being typed into
+var _editor: LineEdit                  ## the text box over the field while it is typed into (made in the tree)
+var _editor_held := 0                  ## the gamepads' buttons the text box saw last
 
 
 func _ready() -> void:
@@ -145,6 +165,14 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
+	_editor = LineEdit.new()
+	_editor.visible = false
+	_editor.text_submitted.connect(func(_text: String) -> void: stop_editing(true))
+	_editor.editing_toggled.connect(func(on: bool) -> void:
+		if not on:
+			stop_editing(true))
+	add_child(_editor)
+	Net.changed.connect(queue_redraw)
 
 
 func open() -> void:
@@ -159,8 +187,11 @@ func open() -> void:
 
 
 func close() -> void:
+	stop_editing(true)
 	visible = false
 	listening = -1
+	if Net.busy():
+		Net.cancel()
 	Settings.save()
 	closed.emit()
 
@@ -168,6 +199,9 @@ func close() -> void:
 ## One frame of pad input (both players' held words).
 func handle(held: int) -> void:
 	if not visible:
+		return
+	if editing >= 0:
+		_edit_with_pads()
 		return
 	if listening >= 0:
 		# The new key arrives as a key event (_input); the pads wait for their release.
@@ -220,6 +254,15 @@ func _input(event: InputEvent) -> void:
 	var key_event := event as InputEventKey
 	if key_event != null and key_event.pressed and not key_event.echo:
 		var key := key_event.physical_keycode
+		if editing >= 0:
+			# The text box takes the other keys; Esc cancels it, Tab confirms it and changes the tab.
+			if key_event.keycode == KEY_ESCAPE:
+				_handled()
+				stop_editing(false)
+			elif key_event.keycode == KEY_TAB:
+				_handled()
+				switch_tab(-1 if key_event.shift_pressed else 1)
+			return
 		if listening >= 0:
 			# A fullscreen hotkey is no key to bind: it reaches Settings and the field keeps waiting.
 			if GameSettings.is_fullscreen_hotkey(event):
@@ -252,6 +295,7 @@ func _stop_listening() -> void:
 
 
 func switch_tab(step: int) -> void:
+	stop_editing(true)
 	for n in TABS.size():
 		tab = posmod(tab + step, TABS.size())
 		if tab_shown(tab):
@@ -288,6 +332,7 @@ func _gui_input(event: InputEvent) -> void:
 	if at == Vector2.INF:
 		return
 	accept_event()
+	stop_editing(true)
 	_layout()
 	if _close_rect.grow(_row * CROSS_SLACK).has_point(at):
 		close()
@@ -373,11 +418,13 @@ static func tab_of(i: int) -> int:
 	return t
 
 
-## Whether a tab is shown: General and Controls always, another when one of its settings has a
-## choice in this build.
+## Whether a tab is shown: General and Controls always, Network where the build offers netplay,
+## another when one of its settings has a choice in this build.
 func tab_shown(t: int) -> bool:
 	if t == GAME or t == CONTROLS:
 		return true
+	if t == NETWORK:
+		return Net.offered()
 	for i in ROWS.size():
 		if tab_of(i) == t and _is_setting(i) and shown(i):
 			return true
@@ -386,7 +433,8 @@ func tab_shown(t: int) -> bool:
 
 ## A row or field changed by left and right or picked by Cross: the settings that have a value.
 func _is_setting(i: int) -> bool:
-	return not is_field(i) and i != back_row and i != default_keys_row and not _is_group(i)
+	return not is_field(i) and i != back_row and i != default_keys_row and not _is_group(i) \
+		and not _key(i) in NET_ACTIONS and not NET_FIELDS.has(_key(i))
 
 
 func _selectable(i: int) -> bool:
@@ -399,6 +447,8 @@ func shown(i: int) -> bool:
 	if is_field(i) or i == default_keys_row:
 		return keyboard
 	var key := _key(i)
+	if key.begins_with(NET_PREFIX):
+		return Net.offered()
 	if _is_group(i) or key == "back" or _is_level(i):
 		return true
 	return Settings.choices(key).size() > 1
@@ -498,7 +548,146 @@ func _change(i: int, step: int) -> void:
 	if is_field(i):
 		listening = i
 		return
-	Settings.cycle(_key(i), step)
+	var key := _key(i)
+	if NET_FIELDS.has(key):
+		_start_editing(i)
+	elif key == "net_host":
+		if Net.hosting():
+			Net.cancel()
+		else:
+			_apply_net_settings()
+			Net.host(_net_port())
+	elif key == "net_join":
+		if Net.joining():
+			Net.cancel()
+		else:
+			_join()
+	else:
+		Settings.cycle(key, step)
+
+
+## Joins the address typed (its own port, else the Port setting's); without one, its box opens.
+func _join() -> void:
+	var target := NetPlay.parse_address(Settings.text("net_address"), _net_port())
+	if str(target[0]).is_empty():
+		cursor = ROWS.find(["net_address", "SETTINGS_NET_ADDRESS_HELP"])
+		_start_editing(cursor)
+		return
+	_apply_net_settings()
+	Net.join(str(target[0]), target[1] as int)
+
+
+## The Port setting, or the default port when it is empty.
+static func _net_port() -> int:
+	var typed := Settings.text("net_port")
+	return typed.to_int() if typed.is_valid_int() else NetPlay.DEFAULT_PORT
+
+
+static func _apply_net_settings() -> void:
+	Net.use_upnp = Settings.flag("net_upnp")
+	var delay := Settings.text("net_delay")
+	Net.forced_delay = delay.to_int() if delay.is_valid_int() else 0
+
+
+## A text box opens over the field, with the setting's text and the caret at its end.
+func _start_editing(i: int) -> void:
+	if _editor == null:
+		return
+	_layout()
+	editing = i
+	var key := _key(i)
+	_editor.text = Settings.text(key)
+	_editor.max_length = NET_FIELDS[key] as int
+	_editor.placeholder_text = _placeholder(key)
+	_editor.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER if key == "net_port" else LineEdit.KEYBOARD_TYPE_URL
+	_editor.add_theme_font_size_override("font_size", int(_row * 0.5))
+	var value := _value_rect(i)
+	_editor.position = value.position
+	_editor.size = value.size
+	_editor.visible = true
+	_editor_held = _gamepad_words()
+	_editor.grab_focus()
+	_editor.edit()
+	_editor.caret_column = _editor.text.length()
+	queue_redraw()
+
+
+## The text box closes; `keep`: its text becomes the setting (trimmed, a port only digits).
+func stop_editing(keep: bool) -> void:
+	if editing < 0:
+		return
+	var key := _key(editing)
+	editing = -1
+	if keep:
+		var typed := _editor.text.strip_edges()
+		if key == "net_port" and not (typed.is_valid_int() and typed.to_int() > 0 and typed.to_int() < 65536):
+			typed = ""
+		Settings.set_value(key, typed)
+	_editor.unedit()
+	_editor.release_focus()
+	_editor.visible = false
+	_suppress = true
+	queue_redraw()
+
+
+## A gamepad in the open text box: Up / Down change the character before the caret (at the start
+## one is put in, the first or the last), Left / Right move the caret (past the end a character is added), Square deletes,
+## Cross or Start confirm, Circle or Select cancel. The keyboard's keys type into the box itself.
+func _edit_with_pads() -> void:
+	var held := _gamepad_words()
+	var pressed := held & ~_editor_held
+	_editor_held = held
+	if pressed & CONFIRM:
+		stop_editing(true)
+	elif pressed & CANCEL:
+		stop_editing(false)
+	elif pressed & (UP | DOWN):
+		var chars := PORT_CHARS if _key(editing) == "net_port" else ADDRESS_CHARS
+		var text := _editor.text
+		var at := _editor.caret_column
+		var step := 1 if pressed & UP else -1
+		if at == 0:
+			# At the start a character is put in: the first (Up) or the last (Down).
+			_editor.text = chars[0 if step > 0 else chars.length() - 1] + text
+			_editor.caret_column = 1
+			return
+		var n := chars.find(text[at - 1].to_lower())
+		n = posmod(n + step, chars.length()) if n >= 0 else 0
+		_editor.text = text.left(at - 1) + chars[n] + text.substr(at)
+		_editor.caret_column = at
+	elif pressed & LEFT:
+		_editor.caret_column = maxi(0, _editor.caret_column - 1)
+	elif pressed & RIGHT:
+		var at := _editor.caret_column
+		if at >= _editor.text.length() and _editor.text.length() < _editor.max_length:
+			_editor.text += (PORT_CHARS if _key(editing) == "net_port" else ADDRESS_CHARS)[0]
+		_editor.caret_column = at + 1        # setting the text put the caret back at the start
+	elif pressed & PadState.SQUARE and _editor.caret_column > 0:
+		var at := _editor.caret_column
+		_editor.text = _editor.text.left(at - 1) + _editor.text.substr(at)
+		_editor.caret_column = at - 1
+
+
+## The words of the players on gamepads (not the keyboard's layouts, which type into the box).
+static func _gamepad_words() -> int:
+	var words := 0
+	for p in InputRouter.PLAYERS:
+		if Pads.devices[p] >= 0:
+			words |= Pads.held[p]
+	return words
+
+
+func _placeholder(key: String) -> String:
+	return str(NetPlay.DEFAULT_PORT) if key == "net_port" else tr("SETTINGS_NET_ADDRESS_HINT")
+
+
+## A row's value part (right of its label).
+func _value_rect(i: int) -> Rect2:
+	var r := _rects[i]
+	var pad := _row * 0.6
+	var left := r.position.x + pad * 0.4
+	var inner := r.size.x - pad * 0.8
+	return Rect2(left + inner * LABEL_SHARE, r.position.y + _row * 0.1, inner * (1.0 - LABEL_SHARE), _row * 0.8)
 
 
 ## The shown value of a setting.
@@ -516,6 +705,8 @@ func value_text(key: String) -> String:
 		return tr("SETTINGS_VALUE_CARD") % Settings.number(key)
 	if key == "touch_size":
 		return "%d%%" % Settings.number(key)
+	if key == "net_delay" and str(v).is_valid_int():
+		return tr("SETTINGS_VALUE_FRAMES") % str(v).to_int()
 	match key:
 		"arcade_difficulty":
 			return tr("SETTINGS_VALUE_DIFFICULTY_%d" % Settings.number(key))
@@ -698,13 +889,22 @@ func _draw() -> void:
 		if _is_setting(i):
 			_draw_value(key, i, Vector2(left + inner * LABEL_SHARE, r.position.y), inner * (1.0 - LABEL_SHARE), row,
 				text_size)
+		elif key in NET_ACTIONS or NET_FIELDS.has(key):
+			_draw_net_value(key, i, text_size)
 	for layout in _pictures.size():
 		_draw_pad(layout)
 		bottom = maxf(bottom, _pictures[layout].end.y)
-	# The focused row's or field's help line.
+	# The Network tab's status, then the focused row's or field's help line.
+	var help_at := bottom + row * 0.7
+	var status := net_status() if tab == NETWORK else ""
+	if not status.is_empty():
+		draw_multiline_string(font, Vector2(x, help_at), status, HORIZONTAL_ALIGNMENT_LEFT, width, int(row * 0.45),
+			STATUS_LINES, VALUE)
+		help_at += font.get_multiline_string_size(status, HORIZONTAL_ALIGNMENT_LEFT, width, int(row * 0.45),
+			STATUS_LINES).y + row * 0.3
 	var help := _help(cursor)
 	if not help.is_empty():
-		draw_multiline_string(font, Vector2(x, bottom + row * 0.7), help, HORIZONTAL_ALIGNMENT_LEFT, width,
+		draw_multiline_string(font, Vector2(x, help_at), help, HORIZONTAL_ALIGNMENT_LEFT, width,
 			int(row * 0.45), 3, MUTED)
 	var keys := tr("SETTINGS_KEYS")
 	draw_string(font, Vector2(x, _panel.end.y - row * 0.35), keys, HORIZONTAL_ALIGNMENT_CENTER, width,
@@ -726,6 +926,8 @@ func _draw_cross() -> void:
 func _help(i: int) -> String:
 	if is_field(i):
 		return tr("SETTINGS_BIND_HELP")
+	if editing >= 0:
+		return tr("SETTINGS_NET_EDIT_HELP")
 	var help := tr(str((ROWS[i] as Array)[1])) if not str((ROWS[i] as Array)[1]).is_empty() else ""
 	if _key(i) == "game_texts" and not Settings.usa_converted:
 		help += " " + tr("SETTINGS_TEXTS_MISSING")
@@ -746,6 +948,58 @@ func _draw_value(key: String, i: int, at: Vector2, width: float, row: float, tex
 	if i == cursor:
 		text = "<  %s  >" % text
 	draw_string(font, Vector2(at.x, at.y + row * 0.68), text, HORIZONTAL_ALIGNMENT_CENTER, width, text_size, VALUE)
+
+
+## A Network button (what pressing it does now) or text box (its text, else a muted hint; nothing
+## under the open text box).
+func _draw_net_value(key: String, i: int, text_size: int) -> void:
+	if i == editing:
+		return
+	var box := _value_rect(i)
+	draw_rect(box, BOX)
+	draw_rect(box, EDGE, false, 1.0)
+	var inset := _row * 0.2
+	var base := box.position.y + box.size.y * 0.5 + text_size * 0.35
+	if key in NET_ACTIONS:
+		var active := Net.hosting() if key == "net_host" else Net.joining()
+		var label := tr("SETTINGS_NET_CANCEL") if active else tr("SETTINGS_NET_START" if key == "net_host" else "SETTINGS_NET_CONNECT")
+		draw_string(font, Vector2(box.position.x, base), label, HORIZONTAL_ALIGNMENT_CENTER, box.size.x, text_size, VALUE)
+		return
+	var text := Settings.text(key)
+	var shown_text := text if not text.is_empty() else _placeholder(key)
+	draw_string(font, Vector2(box.position.x + inset, base), shown_text, HORIZONTAL_ALIGNMENT_LEFT,
+		box.size.x - 2.0 * inset, _fitted(shown_text, box.size.x - 2.0 * inset, text_size),
+		VALUE if not text.is_empty() else MUTED)
+
+
+## The state of hosting or joining for the Network tab: the port and addresses to give the other
+## player while hosting, the attempt, or why the last one ended.
+func net_status() -> String:
+	match Net.phase():
+		NetPlay.Phase.PREPARING:
+			return tr("NET_STATUS_PREPARING")
+		NetPlay.Phase.HOSTING:
+			var lines := PackedStringArray([tr("NET_STATUS_HOSTING") % Net.port])
+			var lan := Net.lan_addresses()
+			if not lan.is_empty():
+				lines.append(tr("NET_STATUS_LAN") % ", ".join(lan))
+			match Net.upnp.state:
+				UpnpMapper.State.WORKING:
+					lines.append(tr("NET_STATUS_UPNP_WORKING"))
+				UpnpMapper.State.MAPPED:
+					lines.append(tr("NET_STATUS_UPNP_MAPPED") % Net.upnp.external_address)
+				UpnpMapper.State.FAILED:
+					lines.append(tr("NET_STATUS_UPNP_FAILED") % Net.port)
+				_:
+					lines.append(tr("NET_STATUS_FORWARD") % Net.port)
+			return "\n".join(lines)
+		NetPlay.Phase.JOINING:
+			return tr("NET_STATUS_JOINING") % ("%s:%d" % [Net.address, Net.port])
+		NetPlay.Phase.HANDSHAKE:
+			return tr("NET_STATUS_HANDSHAKE")
+		NetPlay.Phase.SESSION:
+			return tr("NET_STATUS_STARTING")
+	return Net.end_message()
 
 
 ## A layout's pad picture with its title, its key fields and their leader lines to the buttons.

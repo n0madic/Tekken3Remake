@@ -2,8 +2,8 @@ class_name GameSettings
 extends Node
 ## The remake's own settings (autoload `Settings`, remake-plan.md#save-data-and-settings): the
 ## Gameplay fixes, the game texts' language (English: the USA release's), the graphics preset and its options, the texture pack, audio
-## volumes, the arcade build's operator settings (the test menu's GAME OPTIONS), touch controls, the keyboard layouts, the interface language and the memory
-## card in use (its progress is ProgressCard's). They are kept in
+## volumes, the arcade build's operator settings (the test menu's GAME OPTIONS), touch controls, the keyboard layouts, the interface language, the memory
+## card in use (its progress is ProgressCard's) and the network play's address, port, input delay and UPnP (NetPlay). They are kept in
 ## `user://settings.json` apart from the game's progress. The game's own options (difficulty,
 ## rounds, the key configuration, vibration, ...) stay on its OPTIONS screen and in the progress block.
 ##
@@ -14,7 +14,8 @@ signal changed(key: String)
 
 const VOLUME_STEPS := 10
 ## key → [default, choices]; an empty choice list is an integer 0–VOLUME_STEPS, a list with
-## "" first is a name chosen at run time (the texture packs).
+## "" first is a name chosen at run time (the texture packs) or typed (the network play's address
+## and port; an empty port is NetPlay.DEFAULT_PORT).
 const SCHEMA := {
 	"gameplay_fixes": [false, [false, true]],
 	"memory_card": [1, [1, 2]],
@@ -48,6 +49,10 @@ const SCHEMA := {
 	"touch_controls": ["auto", ["auto", "on", "off"]],
 	"touch_macros": ["throws", ["throws", "all", "none"]],
 	"touch_size": [100, [70, 85, 100, 115, 130]],
+	"net_address": ["", [""]],
+	"net_port": ["", [""]],
+	"net_delay": ["auto", ["auto", "1", "2", "3", "4", "5", "6", "7", "8"]],
+	"net_upnp": [true, [true, false]],
 }
 ## The keys of the two keyboard layouts (InputRouter.layouts), kept apart from SCHEMA as
 ## {"keyboard_1": {"up": "W", ...}, "keyboard_2": {...}}: each InputRouter.BINDABLE button and its

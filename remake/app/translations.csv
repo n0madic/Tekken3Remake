@@ -115,6 +115,36 @@ WEB_START,Click or press any key to start,クリックまたはキーを押し�
 MISSING_ASSETS,"Converted assets are missing.
 Run: python3 tools/remake_import/convert.py","変換済みのデータがありません。
 実行してください：python3 tools/remake_import/convert.py"
+SETTINGS_TAB_NETWORK,Network,ネットワーク
+SETTINGS_NETWORK,Network game (VS MODE),ネットワーク対戦（対戦モード）
+SETTING_NET_HOST,Host a game,ゲームを開く
+SETTING_NET_PORT,Port,ポート
+SETTING_NET_UPNP,UPnP,UPnP
+SETTING_NET_ADDRESS,Host's address,ホストのアドレス
+SETTING_NET_JOIN,Join the game,ゲームに参加
+SETTING_NET_DELAY,Input delay,入力遅延
+SETTINGS_NET_HOST_HELP,"Waits for the other player on the UDP port below; give them an address from the status. The session plays VS MODE with your progress, Gameplay fixes and game texts, and saves nothing.",下のUDPポートで相手を待ちます。状況欄のアドレスを相手に伝えてください。対戦モードをあなたの進行状況・ゲームプレイ修正・ゲームのテキストで遊び、何も保存しません。
+SETTINGS_NET_PORT_HELP,"The UDP port to host on, and to join when the address has none. Empty: 31313.",ホストするUDPポート（アドレスにポートがないときは参加にも使います）。空欄は31313。
+SETTINGS_NET_UPNP_HELP,"Asks the router to forward the port, so that players on the internet can join. Without it, forward the UDP port on the router yourself.",ルーターにポートの転送を依頼し、インターネットの相手が参加できるようにします。オフの場合はルーターでUDPポートを転送してください。
+SETTINGS_NET_ADDRESS_HELP,"The host's name or IP address, optionally with :port.",ホストの名前またはIPアドレス（:ポート を付けられます）。
+SETTINGS_NET_JOIN_HELP,Connects to the host's game. Both games must be converted from the same release.,ホストのゲームに接続します。両方のゲームが同じリリースから変換されている必要があります。
+SETTINGS_NET_DELAY_HELP,Frames between a press and its effect on both screens. Auto measures the connection when the host starts the session.,ボタンを押してから両方の画面に反映されるまでのフレーム数。自動ではホストが開始するときに回線を測ります。
+SETTINGS_NET_EDIT_HELP,"Type, then Enter. Gamepad: Up/Down change a character, Left/Right move, Square deletes, Cross confirms, Circle cancels.",入力してEnter。ゲームパッド：上下で文字を変更、左右で移動、□で削除、×で決定、○で取消。
+SETTINGS_NET_START,Start,開始
+SETTINGS_NET_CONNECT,Connect,接続
+SETTINGS_NET_CANCEL,Cancel,取消
+SETTINGS_NET_ADDRESS_HINT,name or IP[:port],名前またはIP[:ポート]
+SETTINGS_VALUE_FRAMES,%d frames,%dフレーム
+NET_STATUS_PREPARING,Checking the game data…,ゲームデータを確認中…
+NET_STATUS_HOSTING,Waiting for the other player on UDP port %d.,UDPポート%dで相手を待っています。
+NET_STATUS_LAN,Local network: %s,ローカルネットワーク：%s
+NET_STATUS_UPNP_WORKING,Internet: asking the router (UPnP)…,インターネット：ルーターに問い合わせ中（UPnP）…
+NET_STATUS_UPNP_MAPPED,Internet: %s,インターネット：%s
+NET_STATUS_UPNP_FAILED,Internet: UPnP failed; forward UDP port %d on the router.,インターネット：UPnPに失敗しました。ルーターでUDPポート%dを転送してください。
+NET_STATUS_FORWARD,Internet: forward UDP port %d on the router.,インターネット：ルーターでUDPポート%dを転送してください。
+NET_STATUS_JOINING,Connecting to %s…,%sに接続中…
+NET_STATUS_HANDSHAKE,Connected. Comparing the games…,接続しました。ゲームを照合中…
+NET_STATUS_STARTING,Starting the session…,セッションを開始中…
 NET_WAITING,Waiting for the other player…,相手を待っています…
 NET_END_NORMAL,The network game is over.,ネットワーク対戦が終了しました。
 NET_END_QUIT,The other player left the network game.,相手がネットワーク対戦を終了しました。

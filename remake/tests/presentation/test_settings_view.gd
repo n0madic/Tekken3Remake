@@ -329,3 +329,103 @@ func test_game_options_tab_in_the_arcade_build() -> void:
 	Assets.manifest = saved
 	Settings.values = saved_values
 	Settings._dirty = dirty
+
+
+## The Network tab: shown where the build offers netplay, after Controls; its buttons and text boxes
+## are no settings to cycle; Join without an address opens the address box; the boxes keep a typed
+## address and only a valid port; a gamepad types into them; hosting stops when the screen closes.
+func test_network_tab() -> void:
+	var saved := Settings.values.duplicate(true)
+	var tree := Engine.get_main_loop() as SceneTree
+	var view := SettingsView.new()
+	tree.root.add_child(view)
+	view.open()
+	view.tab = SettingsView.CONTROLS
+	view.switch_tab(1)
+	expect_equal(view.tab_shown(SettingsView.NETWORK), Net.offered(), "the tab where netplay is offered")
+	if not Net.offered():
+		view.free()
+		return
+	expect_equal(view.tab, SettingsView.NETWORK, "after Controls")
+	var host := SettingsView.ROWS.find(["net_host", "SETTINGS_NET_HOST_HELP"])
+	var address := SettingsView.ROWS.find(["net_address", "SETTINGS_NET_ADDRESS_HELP"])
+	var port := SettingsView.ROWS.find(["net_port", "SETTINGS_NET_PORT_HELP"])
+	var join := SettingsView.ROWS.find(["net_join", "SETTINGS_NET_JOIN_HELP"])
+	expect_equal(view.cursor, host, "on Host a game")
+	for i: int in [host, address, port, join]:
+		expect(not view._is_setting(i), "%s is no setting to cycle" % SettingsView.ROWS[i][0])
+		expect(view.shown(i), "%s shown" % SettingsView.ROWS[i][0])
+	Settings.set_value("net_delay", "3")
+	expect_equal(view.value_text("net_delay"), tr("SETTINGS_VALUE_FRAMES") % 3, "a delay in frames")
+
+	Settings.set_value("net_address", "")
+	view._change(join, 1)
+	expect_equal(view.editing, address, "Join without an address opens its box")
+	expect_equal(Net.phase(), NetPlay.Phase.IDLE, "and joins nothing")
+	view._editor.text = " example.org:4000 "
+	view.stop_editing(true)
+	expect_equal(Settings.text("net_address"), "example.org:4000", "the typed address, trimmed")
+	expect(not view._editor.visible, "the box closes")
+	view._change(port, 1)
+	view._editor.text = "99999"
+	view.stop_editing(true)
+	expect_equal(Settings.text("net_port"), "", "no port out of range")
+	view._change(port, 1)
+	view._editor.text = "4000"
+	view.stop_editing(false)
+	expect_equal(Settings.text("net_port"), "", "a cancelled box keeps the setting")
+	expect_equal(SettingsView._net_port(), NetPlay.DEFAULT_PORT, "the default port for an empty one")
+
+	# A gamepad in the box: Up puts a character in, then changes it; Right adds one, Square deletes.
+	var devices := Pads.devices.duplicate()
+	var held := Pads.held.duplicate()
+	Pads.devices[0] = 0
+	view._change(port, 1)
+	view._editor.text = ""
+	for word: int in [PadState.UP, 0, PadState.UP, 0, PadState.RIGHT, 0, PadState.UP, 0, PadState.SQUARE, 0,
+			PadState.RIGHT, 0]:
+		Pads.held[0] = word
+		view.handle(word)
+	expect_equal(view._editor.text, "10", "Up: 0, then 1; Right adds 0, Up makes it 1, Square deletes it, Right adds 0")
+	Pads.held[0] = PadState.CROSS
+	view.handle(PadState.CROSS)
+	expect_equal(view.editing, -1, "Cross confirms")
+	expect_equal(Settings.text("net_port"), "10", "the port typed with the pad")
+	Pads.devices = devices
+	Pads.held = held
+
+	view._change(host, 1)
+	expect(Net.hosting(), "Host a game hosts")
+	view.close()
+	expect_equal(Net.phase(), NetPlay.Phase.IDLE, "closing the screen stops hosting")
+	view.free()
+	Settings.values = saved
+	Settings._dirty = false
+
+
+## The Network tab's status: the port and the addresses while hosting (UPnP's answer or the advice
+## to forward the port), the attempt while joining, the reason the last one ended.
+func test_network_status() -> void:
+	var view := SettingsView.new()
+	var link := LoopbackTransport.Link.new()
+	link.connect_ms = 1000000                # never connects
+	var hello := NetProtocol.Hello.new()
+	Net.set_physics_process(false)
+	Net.session = NetSession.new(LoopbackTransport.pair(link)[0], true, hello, NetProtocol.Start.new())
+	Net.session.begin(0)
+	Net.port = 4000
+	var status := view.net_status()
+	expect(status.begins_with(tr("NET_STATUS_HOSTING") % 4000), "hosting on the port: %s" % status)
+	expect(status.ends_with(tr("NET_STATUS_FORWARD") % 4000), "without UPnP: forward the port")
+	for a: String in Net.lan_addresses():
+		expect(status.contains(a), "the local address %s" % a)
+	Net.session = NetSession.new(LoopbackTransport.pair(link)[1], false, hello)
+	Net.session.begin(0)
+	Net.address = "example.org"
+	expect_equal(view.net_status(), tr("NET_STATUS_JOINING") % "example.org:4000", "joining")
+	Net.session = null
+	Net.connect_error = "cannot resolve 'nowhere'"
+	expect_equal(view.net_status(), tr("NET_END_FAILED") % "cannot resolve 'nowhere'", "why the attempt failed")
+	Net.connect_error = ""
+	Net.set_physics_process(true)
+	view.free()
