@@ -22,6 +22,7 @@ config/quit_on_go_back=false
 Assets="*res://platform/asset_catalog.gd"
 Pads="*res://platform/input_router.gd"
 Settings="*res://platform/settings.gd"
+Net="*res://platform/net/net_play.gd"
 
 [debug]
 

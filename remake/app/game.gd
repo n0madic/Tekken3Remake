@@ -10,6 +10,14 @@ extends GameShell
 ## (SettingsView); the flow waits while they are open. The Gameplay fixes apply to the game from
 ## the next mode started, the text region at once.
 ##
+## A netplay session (the autoload `Net`, remake-plan.md#netplay) loads this scene again: the flow
+## is built from the host's START (its seed, rules, text language and progress; no movies, no
+## memory card, no EXIT) and starts VS MODE at once. Each tick then gives `Net.session` this side's
+## pad word (its devices, a tap, the focus pause, Escape on a pause menu) and steps the frame it
+## returns, when both sides' words are there; every CHECKPOINT_INTERVAL frames the state digest goes
+## to the other side. Leaving VS MODE (the game's Start + Select or the pause menu's reset) ends the
+## session; the scene is loaded again and the offline game goes on at the main menu.
+##
 ## Command line (after `--`): `--screenshot=<path>` saves the frame after `--frames=<n>` steps
 ## and quits; `--speed=<n>` runs n steps per physics tick; `--seed=<n>` fixes the random
 ## generators; `--no-movies` plays as a build without movies does; `--stats` shows the frame
@@ -20,7 +28,12 @@ extends GameShell
 ## plays a flow trace's pads (`--replay-frames=<n>`: its first n steps), `--pads=<file>` a pad
 ## script after it. On the web the same options come from the page's query string. `--m0` opens
 ## the character viewer, `--fight` the M2 VS set-up, `--stages` the stage viewer (on a disc's
-## conversion: they read the PlayStation's data).
+## conversion: they read the PlayStation's data). In a netplay session `--pads` gives this side's
+## word (its player's column) and `--net-frames=<n>` ends the session and quits after n frames (or
+## quits as soon as the session ends);
+## `--host`, `--join`, `--net-delay` and `--net-log` are the autoload Net's. `--net-replay=<log>`
+## plays a session's log (NetLog) offline, as that session's flow, and compares its state digests
+## with the log's checkpoints (the first difference is logged; a desync on one machine), then quits.
 
 const M0_SCENE := "res://app/m0_viewer.tscn"
 const FIGHT_SCENE := "res://app/fight.tscn"
@@ -35,6 +48,7 @@ const ENBU_STAGE := "e"
 const NO_QUIT_FEATURES := ["web", "ios"]
 ## The game's overlays by logical id (the loader's slots): the screens' drawing reads their tables.
 const OVERLAY_NAMES := {0: "arcade", 1: "practice", 4: "select", 5: "title", 6: "ranking", 8: "ending", 9: "result"}
+const END_MESSAGE_MS := 6000               ## how long the reason a netplay session ended shows
 
 var flow: GameFlow
 var content: FightContent
@@ -88,9 +102,17 @@ var _slots := PackedInt32Array([-1, -1])
 var _step_usec := 0.0
 var _tap := false
 var _prev_pads := 0                       ## both pads the step before (Select opens the settings on a press)
+var _stepped := false                      ## the last physics tick stepped the flow (else the views stand still)
 var _joypads := 0                          ## gamepads connected (the title's start prompt)
 var _fading_views: Array[ScreenCanvas] = []   ## the screens with a fade of their own
 var _pause_owed := false                   ## the window lost focus in a fight: its pause opens as soon as one can
+var net_start: NetProtocol.Start           ## the netplay session this scene plays (null offline)
+var _net_frames := -1                      ## `--net-frames`: session frames before this side quits
+var _net_sampled := -1                     ## the session frame whose word the last tick recorded
+var _net_waiting := false                  ## "Waiting for opponent…" shows
+var _message_until := -1                   ## when the message line hides (Time.get_ticks_msec(), −1: never)
+var _net_replay: NetLog                    ## `--net-replay`: the session log played
+var _net_replay_checkpoints: Dictionary[int, int] = {}   ## its checkpoints: frame → digest
 
 
 func _ready() -> void:
@@ -111,6 +133,11 @@ func _ready() -> void:
 		get_tree().change_scene_to_file.call_deferred(scene)
 		return
 	_parse_arguments(args)
+	if Net.in_session():
+		net_start = Net.session.start_message
+	elif _net_replay != null:
+		net_start = _net_replay_start()
+	Net.host_config = _net_config
 	get_tree().auto_accept_quit = false
 	add_child(audio)
 	add_child(enbu_view)
@@ -168,26 +195,31 @@ func _load() -> void:
 	if not replay_name.is_empty():
 		_load_replay()
 	# A trace replay keeps the game's own list of modes, with no EXIT.
-	if _replay == null and not NO_QUIT_FEATURES.any(OS.has_feature):
+	if _replay == null and net_start == null and not NO_QUIT_FEATURES.any(OS.has_feature):
 		MainMenu.add_exit(data)
+	if net_start != null:
+		seed = net_start.seed
 	if seed < 0:
 		seed = Time.get_ticks_usec() & 0x7FFFFFFF
 	# The seed repeats a session with `--seed=<n>`.
 	Log.debug("game: seed %d" % seed)
-	# A trace replay runs the original rules, as the game does.
-	if _replay == null:
+	# A trace replay runs the original rules, as the game does; a session the host's.
+	if net_start != null:
+		rule_set = RuleSet.from_bits(net_start.rules)
+	elif _replay == null:
 		_apply_rules()
 	flow = GameFlow.new(content, data, rule_set, seed)
 	flow.performance_factory = _new_performance
-	flow.movies_available = Assets.has_group("movies") and not skip_movies
+	flow.movies_available = Assets.has_group("movies") and not skip_movies and net_start == null
 	if flow.movies_available:
 		movies = JsonFile.read(Assets.path("movies/movies.json"))
 	flow.theater.music_available = Assets.has_group("music")
-	card.reads = not fresh
-	# A fresh session (`--fresh`, a replay) leaves the save file as it is.
-	card.writes = not fresh
-	card.auto_save_default = not fresh
-	card.unlock_all = unlock_all
+	# A fresh session (`--fresh`, a replay) and a netplay session leave the save file as it is.
+	var own_card := not fresh and net_start == null
+	card.reads = own_card
+	card.writes = own_card
+	card.auto_save_default = own_card
+	card.unlock_all = unlock_all and net_start == null
 	card.defaults = flow.progress.save_data()
 	card.select(Settings.number("memory_card"))
 	card.fresh_progress(flow.progress)
@@ -215,6 +247,68 @@ func _load() -> void:
 	team_icons.setup_psx(hud_data, ram, vram_system)
 	pause_view.setup(hud)
 	_apply_texts()
+	if net_start != null:
+		_start_session()
+	elif Net.take_return():
+		if _net_frames >= 0:
+			_quit.call_deferred()            # `--net-frames`: the session ended first
+		else:
+			_return_from_session()
+
+
+## The session's flow from the host's progress, straight into VS MODE (as the main menu's choice by
+## player 1); its digest tells the other side that both start from the same state.
+func _start_session() -> void:
+	flow.progress.load_save_data(net_start.progress)
+	flow.menu.start_from_boot(GameMode.VS, 1)
+	if _net_replay != null:
+		Log.info("game: replaying a session log of %d frames (player %d's side), seed %d" % [_net_replay.frames(),
+			_net_replay.local_player + 1, seed])
+		return
+	Net.session.ready(StateDigest.of(flow))
+	Log.info("game: netplay session as player %d, seed %d, delay %d" % [Net.session.local_player + 1, seed,
+		Net.session.delay])
+
+
+## `--net-replay`: the session's START from its log, and its checkpoints.
+func _net_replay_start() -> NetProtocol.Start:
+	var m := NetProtocol.Start.new()
+	m.seed = _net_replay.seed
+	m.english = _net_replay.english
+	m.rules = _net_replay.rules
+	m.progress = _net_replay.progress
+	for i in range(0, _net_replay.checkpoints.size(), 2):
+		_net_replay_checkpoints[_net_replay.checkpoints[i]] = _net_replay.checkpoints[i + 1]
+	return m
+
+
+## After a session: this side's own progress again, at the main menu (through the transition
+## screen, as a memory card switch goes), with the reason the session ended.
+func _return_from_session() -> void:
+	card.load_into(flow.progress)
+	flow.progress.card_read = 1
+	flow.region.loaded_mode_overlay = 0xFF
+	flow.goto_transition(GameFlow.State.MENU)
+	_show_message(Net.end_message(), END_MESSAGE_MS)
+
+
+## The host's START template for Net: a new seed (`--seed` keeps one), the Gameplay fixes, the
+## texts' language and this game's progress.
+func _net_config() -> NetProtocol.Start:
+	var m := NetProtocol.Start.new()
+	m.seed = options.seed if options.seed >= 0 else Time.get_ticks_usec() & 0x7FFFFFFF
+	m.english = Settings.text("game_texts") == "english"
+	m.rules = RuleSet.with_gameplay_fixes().to_bits() if Settings.flag("gameplay_fixes") else 0
+	if flow != null:
+		m.progress = flow.progress.save_data()
+	return m
+
+
+## A message over the game for `ms` milliseconds (an empty text shows nothing).
+func _show_message(text: String, ms: int) -> void:
+	message.text = text
+	message.visible = not text.is_empty()
+	_message_until = Time.get_ticks_msec() + ms if message.visible else -1
 
 
 ## `--replay`: the flow trace's reader is development tooling (`dev/`), which exported builds leave
@@ -272,6 +366,12 @@ func _parse_arguments(args: PackedStringArray) -> void:
 			replay_frames = value.to_int()
 		elif arg.begins_with("--pads="):
 			_load_pad_script(value)
+		elif arg.begins_with("--net-frames="):
+			_net_frames = value.to_int()
+		elif arg.begins_with("--net-replay="):
+			_net_replay = NetLog.from_bytes(FileAccess.get_file_as_bytes(value))
+			if _net_replay == null:
+				Log.warning("game: %s is no session log" % value)
 
 
 func _new_performance(number: int) -> EnbuPerformance:
@@ -302,6 +402,7 @@ func _notification(what: int) -> void:
 
 
 func _quit() -> void:
+	Net.shutdown()
 	Settings.save()
 	movie.stop()
 	audio.stop_all()
@@ -319,7 +420,8 @@ func _apply_rules() -> void:
 ## The game texts' language on everything that shows them (a trace replay keeps the Japanese
 ## release's, as the traces were recorded).
 func _apply_texts() -> void:
-	locale.english = Settings.text("game_texts") == "english" and _replay == null
+	locale.english = net_start.english if net_start != null \
+		else Settings.text("game_texts") == "english" and _replay == null
 	flow.data.localize(locale)
 	attract_screen.set_locale(locale)
 	pause_view.locale = locale
@@ -361,17 +463,18 @@ func _on_setting_changed(key: String) -> void:
 	super(key)
 	match key:
 		"gameplay_fixes":
-			if _replay == null:
+			if _replay == null and net_start == null:
 				_apply_rules()
 		"game_texts":
-			_apply_texts()
+			if net_start == null:
+				_apply_texts()
 		"stage_backdrops":
 			_rebuild_stages()
 
 
 ## Whether the settings may open: on the main menu's list (not while it opens or leaves).
 func _settings_allowed() -> bool:
-	return flow != null and flow.state == GameFlow.State.MENU and flow.sub == 1 and _replay == null
+	return flow != null and flow.state == GameFlow.State.MENU and flow.sub == 1 and _replay == null and net_start == null
 
 
 ## A tap waiting for the next step is dropped as the settings open or close: the step does not run
@@ -418,8 +521,16 @@ func _physics_process(_delta: float) -> void:
 	settings_button.place(touch.top_left_free if touch.visible else Rect2())
 	touch.set_shoulders(TouchControls.shoulders_shown(flow))
 	touch.set_playback(_playback())
+	if _net_replay != null:
+		_net_replay_tick()
+		return
+	if net_start != null:
+		_net_tick()
+		_rumble()
+		return
 	if Pads.escape_pressed and flow.pause_menu_open():
 		flow.escape_pressed = true
+	_stepped = false
 	for i in options.speed:
 		var pads := _pads()
 		steps += 1
@@ -486,20 +597,22 @@ func _pads() -> PackedInt32Array:
 	return pads
 
 
-## One step of the game and everything that shows it.
-func _step(pads: PackedInt32Array) -> void:
+## One step of the game and everything that shows it. `local`: the pads are this machine's, and the
+## skip buttons, a tap and the focus pause go into them (a session's are in the words already).
+func _step(pads: PackedInt32Array, local := true) -> void:
 	# A trace replay keeps its pads.
-	if _replay == null:
+	if _replay == null and local:
 		pads = SkipButtons.apply(pads, flow, movie.playing)
-	if _release_pads:
+	if _release_pads and local:
 		_release_pads = pads[0] | pads[1] != 0
 		pads = PackedInt32Array([0, 0])
-	if _tap:
+	if _tap and local:
 		var tap_pad := flow.tap_pad()
 		if tap_pad >= 0:
 			pads[tap_pad] |= PadState.START
 		_tap = false
-	_apply_focus_pause(pads)
+	if local:
+		_apply_focus_pause(pads)
 	var waiting := flow.movie_blocking
 	var handled := flow.sim.events.items.size() if waiting else 0
 	if not dev_screen.is_empty() and flow.state in [GameFlow.State.TITLE, GameFlow.State.MENU]:
@@ -507,6 +620,7 @@ func _step(pads: PackedInt32Array) -> void:
 	var started := Time.get_ticks_usec()
 	var in_options := flow.state == GameFlow.State.OPTIONS
 	flow.step(pads)
+	_stepped = true
 	if flow.quit_requested:
 		_quit()
 		return
@@ -550,6 +664,87 @@ func _step(pads: PackedInt32Array) -> void:
 		movie.stop()
 	_overlays()
 	_show()
+
+
+## A session's tick: this side's word to the session and the frame it gives back stepped, once both
+## sides' words are there (the session waits otherwise, and "Waiting for opponent…" shows after
+## NetSession.WAIT_MESSAGE_MS). An Escape on an open pause menu travels as the word's Escape bit.
+func _net_tick() -> void:
+	_stepped = false
+	var s := Net.session
+	if s == null:
+		return                              # ended: Net loads the offline game
+	if s.state == NetSession.State.RUNNING and not s.should_skip_tick():
+		var records := s.frame != _net_sampled
+		_net_sampled = s.frame
+		var pads := s.advance(_net_word(s.local_player, records))
+		if not pads.is_empty():
+			if pads[2] != 0 and flow.pause_menu_open():
+				flow.escape_pressed = true
+			steps += 1
+			_step(PackedInt32Array([pads[0], pads[1]]), false)
+			if s.frame % NetSession.CHECKPOINT_INTERVAL == 0:
+				s.checkpoint(s.frame, StateDigest.of(flow))
+			if flow.state == GameFlow.State.TRANSITION:
+				s.end(NetSession.EndReason.NORMAL)
+			elif _net_frames >= 0 and s.frame >= _net_frames:
+				_quit()
+				return
+			if options.screenshot_due(steps):
+				options.capture(get_viewport(), _quit)
+				set_physics_process(false)
+				return
+	if s.waiting() != _net_waiting:
+		_net_waiting = not _net_waiting
+		message.text = tr("NET_WAITING")
+		message.visible = _net_waiting
+
+
+## `--net-replay`: the log's next frame, its digest compared with the log's checkpoint there.
+func _net_replay_tick() -> void:
+	_stepped = false
+	if steps >= _net_replay.frames():
+		Log.info("game: the session log ends after %d frames, every checkpoint matched" % steps)
+		_quit()
+		return
+	var p0 := _net_replay.pads[steps * 2]
+	var p1 := _net_replay.pads[steps * 2 + 1]
+	if (p0 | p1) & NetProtocol.ESCAPE_BIT and flow.pause_menu_open():
+		flow.escape_pressed = true
+	steps += 1
+	_step(PackedInt32Array([p0 & NetProtocol.PAD_MASK, p1 & NetProtocol.PAD_MASK]), false)
+	if _net_replay_checkpoints.has(steps):
+		var digest := StateDigest.of(flow)
+		if digest != _net_replay_checkpoints[steps]:
+			Log.error("game: the replay's state differs from the log's at frame %d (state %d sub %d)" % [steps,
+				flow.state, flow.sub])
+			_quit()
+			return
+	if options.screenshot_due(steps):
+		options.capture(get_viewport(), _quit)
+		set_physics_process(false)
+
+
+## This side's word for the session: its player's pad (every local device), or the pad script's
+## column; a tap and the focus pause as Start where the game takes one; Escape on an open pause menu.
+## The tap and the pause are spent only on a tick whose word the session records (`records`).
+func _net_word(player: int, records: bool) -> int:
+	var word := Pads.held[player]
+	if not _pad_script.is_empty():
+		var scripted: Vector2i = _pad_script.pop_front()
+		word = scripted.x if player == 0 else scripted.y
+	if not records:
+		return word
+	if _tap:
+		if flow.tap_pad() >= 0:
+			word |= PadState.START
+		_tap = false
+	if _pause_owed and flow.state == GameFlow.State.FIGHT and flow.pause_pad() >= 0:
+		word |= PadState.START
+		_pause_owed = false
+	if Pads.escape_pressed and flow.pause_menu_open():
+		word |= NetProtocol.ESCAPE_BIT
+	return word
 
 
 ## A fight whose window lost focus (or went to the background) opens its pause as the human's Start
@@ -771,11 +966,17 @@ func _rebuild_stages() -> void:
 func _process(_delta: float) -> void:
 	if flow == null:
 		return
+	if _message_until >= 0 and Time.get_ticks_msec() >= _message_until:
+		message.visible = false
+		_message_until = -1
 	if stats.visible:
 		stats.text = "%s  state %d sub %d  step %d  %.0f µs" % [options.render_stats(get_viewport()), flow.state,
 			flow.sub, steps, _step_usec]
 	var window := get_viewport().get_visible_rect().size
-	var fraction := options.weight(Engine.get_physics_interpolation_fraction()) if Settings.flag("interpolation") else 1.0
+	# A tick that did not step (the settings open, a wait) leaves the game on its last step:
+	# interpolating would swing the poses back and forth between the last two.
+	var interpolated := Settings.flag("interpolation") and _stepped
+	var fraction := options.weight(Engine.get_physics_interpolation_fraction()) if interpolated else 1.0
 	var surround := Settings.text("framing") == "stage"
 	# Each 3D view has its own camera: the one shown must be the current one.
 	if fight_view != null and fight_view.visible:

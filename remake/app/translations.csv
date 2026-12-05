@@ -115,3 +115,12 @@ WEB_START,Click or press any key to start,クリックまたはキーを押し�
 MISSING_ASSETS,"Converted assets are missing.
 Run: python3 tools/remake_import/convert.py","変換済みのデータがありません。
 実行してください：python3 tools/remake_import/convert.py"
+NET_WAITING,Waiting for the other player…,相手を待っています…
+NET_END_NORMAL,The network game is over.,ネットワーク対戦が終了しました。
+NET_END_QUIT,The other player left the network game.,相手がネットワーク対戦を終了しました。
+NET_END_LOST,The connection to the other player was lost.,相手との接続が切れました。
+NET_END_DESYNC,The two games went out of step. The session's record is in %s.,2つのゲームの同期がずれました。セッションの記録：%s
+NET_END_INCOMPATIBLE,The other player's game cannot play with this one: %s.,相手のゲームとは対戦できません：%s。
+NET_END_INCOMPATIBLE_PEER,The other player's game cannot play with this one.,相手のゲームとは対戦できません。
+NET_END_PROTOCOL,The other player's game sent invalid data.,相手のゲームから不正なデータが届きました。
+NET_END_FAILED,No connection: %s.,接続できません：%s。
