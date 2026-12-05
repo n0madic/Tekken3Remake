@@ -202,3 +202,23 @@ func test_escape_player_is_latched() -> void:
 	router._physics_process(0.0)
 	expect_equal(router.held[0], PadState.SELECT, "the next press follows the new rules")
 	router.free()
+
+
+## A netplay session's side (`solo_player`): every local device plays it, the other player reads
+## nothing, and Escape's buttons go to it whatever player the game names.
+func test_solo_player_takes_every_device() -> void:
+	var router := InputRouter.new()
+	router.devices = PackedInt32Array([InputRouter.TOUCH, InputRouter.NO_DEVICE])
+	router.touch_bits = PadState.CROSS
+	router.solo_player = 1
+	router._physics_process(0.0)
+	expect_equal(router.held, PackedInt32Array([0, PadState.CROSS]), "player 1's device plays player 2")
+	expect_equal(router.escape_owner(), 1, "Escape belongs to the session's side")
+	router.escape_player = 0
+	router.escape_buttons = PadState.START
+	expect_equal(router.escape_latch(true), PadState.START, "Escape's buttons")
+	expect_equal(router._escape_to, 1, "Escape goes to the session's side, not the player the game names")
+	router.solo_player = -1
+	router._physics_process(0.0)
+	expect_equal(router.held, PackedInt32Array([PadState.CROSS, 0]), "off: the device plays its own player again")
+	router.free()

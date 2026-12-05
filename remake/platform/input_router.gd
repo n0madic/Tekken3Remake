@@ -98,6 +98,9 @@ var escape_pressed := false        ## Escape went down this frame
 var _escape_down := false
 var _back_frames := 0              ## frames the system's Back still holds Escape down
 var back_allowed := true           ## the system's Back presses Escape on this screen
+## A netplay session's side: every local device plays this player and the other reads nothing (it
+## plays on the other machine); Escape goes to it too. −1: each device plays the player it joined as.
+var solo_player := -1
 var touch_bits := 0                ## the touch controls' pad word (TouchControls sets it each frame)
 var touch_latch := 0               ## touch presses since the last physics frame: a tap shorter
                                    ## than a frame still reaches the game once
@@ -137,8 +140,13 @@ func _physics_process(_delta: float) -> void:
 		escape_player = rules.y
 	var escape := escape_latch(Input.is_physical_key_pressed(ESCAPE_KEY) or _back_frames > 0)
 	_back_frames = maxi(0, _back_frames - 1)
+	var words := PackedInt32Array([read_device(devices[0]), read_device(devices[1])])
+	if solo_player >= 0:
+		var local := words[0] | words[1]
+		words = PackedInt32Array([0, 0])
+		words[solo_player] = local
 	for player in PLAYERS:
-		var now := read_device(devices[player])
+		var now := words[player]
 		if player == _escape_to:
 			now |= escape
 		pressed[player] = now & ~held[player]
@@ -273,9 +281,11 @@ func has_keyboard() -> bool:
 	return keyboard_seen or DisplayServer.has_hardware_keyboard()
 
 
-## The player Escape's buttons go to: the one on the left keyboard layout, else on the right one,
-## else player 1.
+## The player Escape's buttons go to: a netplay session's side (`solo_player`), else the one on
+## the left keyboard layout, else on the right one, else player 1.
 func escape_owner() -> int:
+	if solo_player >= 0:
+		return solo_player
 	for device: int in [KEYBOARD, KEYBOARD_2]:
 		var player := devices.find(device)
 		if player >= 0:
@@ -292,7 +302,7 @@ func escape_latch(down: bool) -> int:
 		_escape_held = 0
 	elif escape_pressed:
 		_escape_held = escape_buttons
-		_escape_to = escape_player if escape_player >= 0 else escape_owner()
+		_escape_to = escape_player if escape_player >= 0 and solo_player < 0 else escape_owner()
 	return _escape_held
 
 
