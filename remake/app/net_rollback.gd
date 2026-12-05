@@ -21,12 +21,26 @@ extends RefCounted
 ##    stands at a predicted transition screen (it waits for the confirmed flow) or this tick's
 ##    correction already took TICK_BUDGET_USEC.
 ##
+## The window follows this session's own costs (the self-test's, HELLO's prediction, are a fight
+## alone in a thread, before the game renders: a session's steps cost 2 to 8 times as much): every
+## CALIBRATE_TICKS it is what NetBench.affordable allows for the mean step and copy of the latest
+## samples (a correction's frames average their costs out; the rare dear one is the overruns'
+## business), but never below the session's cover (the delay START chose counts on predicting that
+## many frames: fewer would wait for the other side's words again and again) nor above `ceiling`.
+## The ceiling is the window START gave, lowered for good, below the cover too, when corrections go
+## over budget OVERRUNS_TO_SHRINK times within OVERRUN_TICKS. Frames that load a fight or a model
+## are no sample, and a correction over budget because of one does not count: they are rare and
+## dearer than any window can pay for.
+##
 ## No Node: the game presents what a tick reports; the tests drive it without a scene.
 
 const TICK_BUDGET_USEC := 8000             ## a correction that takes longer leaves the new frame out
-const OVERRUNS_TO_SHRINK := 3              ## overruns within OVERRUN_TICKS that lower the window by one
+const OVERRUNS_TO_SHRINK := 3              ## overruns within OVERRUN_TICKS that lower the ceiling by one
 const OVERRUN_TICKS := 60
 const SAMPLES := 600                       ## step and copy times kept for the statistics
+const CALIBRATE_TICKS := 120               ## ticks between the window's calibrations
+const CALIBRATE_STEPS := 300               ## steps a calibration needs among the samples
+const CALIBRATE_COPIES := 20               ## and copies (without corrections the window costs nothing)
 
 var session: NetSession
 var live: GameFlow                          ## the flow shown
@@ -44,13 +58,17 @@ var corrected_rounds := PackedInt32Array()  ## per corrected frame: the fight's 
 var rollbacks := 0
 var deepest := 0                            ## the most frames stepped again in one correction
 var drifts := 0                             ## live checkpoint digests that differed from the confirmed ones
-var overruns := 0
+var overruns := 0                           ## corrections over budget (load frames' among them)
+var load_overruns := 0                      ## corrections over budget that stepped a load frame
+var loads_left_out := 0                     ## steps that loaded a fight or a model (no sample)
+var ceiling := 0                            ## the most the calibrated window may be
 var step_usec := PackedInt32Array()         ## the latest SAMPLES steps of either flow
 var copy_usec := PackedInt32Array()         ## the latest SAMPLES copies
 
 var _live_digests: Dictionary[int, int] = {}   ## checkpoint frame → the live flow's digest after it
 var _overrun_ticks := PackedInt32Array()
 var _ticks := 0
+var _tick_loaded := false                   ## this tick stepped a frame that loaded
 
 
 ## `confirmed_flow` is null in lockstep (the session's window is 0); else a second flow built from
@@ -59,6 +77,7 @@ func _init(s: NetSession, live_flow: GameFlow, confirmed_flow: GameFlow = null) 
 	session = s
 	live = live_flow
 	confirmed = confirmed_flow if confirmed_flow != null else live_flow
+	ceiling = s.window
 
 
 func rollback() -> bool:
@@ -74,9 +93,12 @@ func tick(local_word: int, skip: bool) -> void:
 	corrected_events = []
 	corrected_rounds = PackedInt32Array()
 	_ticks += 1
+	_tick_loaded = false
 	var s := session
 	if s.state != NetSession.State.RUNNING:
 		return
+	if rollback() and _ticks % CALIBRATE_TICKS == 0:
+		_calibrate()
 	s.add_local(local_word)
 	s.exchange()
 	var started := Time.get_ticks_usec()
@@ -95,7 +117,11 @@ func tick(local_word: int, skip: bool) -> void:
 	if skip or (rollback() and live.state == GameFlow.State.TRANSITION):
 		return
 	if corrected and Time.get_ticks_usec() - started > TICK_BUDGET_USEC:
-		_overrun()
+		overruns += 1
+		if _tick_loaded:
+			load_overruns += 1
+		else:
+			_overrun()
 		return
 	if not s.can_step(s.frame):
 		s.stall()
@@ -118,20 +144,44 @@ func stats_line() -> String:
 
 ## The statistics for the log at the session's end.
 func summary() -> String:
-	return "netplay: %s, %d frames, %d rollbacks (deepest %d), %d drifts, %d overruns; step avg %.2f ms p99 %.2f ms, copy avg %.2f ms p99 %.2f ms" % [
-		"rollback (window %d)" % session.window if rollback() else "lockstep", stepped, rollbacks, deepest, drifts,
-		overruns, NetBench.mean_ms(step_usec), NetBench.fraction_ms(step_usec, 0.99), NetBench.mean_ms(copy_usec),
-		NetBench.fraction_ms(copy_usec, 0.99)]
+	return "netplay: %s, %d frames, %d rollbacks (deepest %d), %d drifts, %d overruns (%d on loads); step avg %.2f ms p90 %.2f ms p99 %.2f ms, copy avg %.2f ms p99 %.2f ms" % [
+		"rollback (window %d of %d)" % [session.window, ceiling] if rollback() else "lockstep", stepped, rollbacks,
+		deepest, drifts, overruns, load_overruns, NetBench.mean_ms(step_usec), NetBench.fraction_ms(step_usec, 0.9),
+		NetBench.fraction_ms(step_usec, 0.99), NetBench.mean_ms(copy_usec), NetBench.fraction_ms(copy_usec, 0.99)]
+
+
+## The window the latest samples allow (NetBench.affordable for their mean step and copy), at
+## least `least` (and 1) and at most `most`, which wins; −1 while there are too few samples.
+static func calibrated(steps: PackedInt32Array, copies: PackedInt32Array, least: int, most: int) -> int:
+	if steps.size() < CALIBRATE_STEPS or copies.size() < CALIBRATE_COPIES:
+		return -1
+	var p := NetBench.affordable(NetBench.mean_ms(steps), NetBench.mean_ms(copies))
+	return mini(maxi(p, maxi(least, 1)), maxi(most, 1))
 
 
 ## The flow steps one frame with the session's pads (an Escape on an open pause menu leaves it).
+## A frame that loads a fight or a model is no sample.
 func _step(flow: GameFlow, pads: PackedInt32Array) -> void:
 	if pads[2] != 0 and flow.pause_menu_open():
 		flow.escape_pressed = true
+	var loads := _loads(flow)
 	var t := Time.get_ticks_usec()
 	flow.step(PackedInt32Array([pads[0], pads[1]]))
-	_sample(step_usec, Time.get_ticks_usec() - t)
+	var usec := Time.get_ticks_usec() - t
+	if _loads(flow) != loads:
+		_tick_loaded = true
+		loads_left_out += 1
+	else:
+		_sample(step_usec, usec)
 	assert(flow.movie_started < 0 and not flow.quit_requested, "netplay: a session never starts a movie nor quits")
+
+
+## The fights and models `flow` has loaded so far.
+static func _loads(flow: GameFlow) -> int:
+	var n := flow.sim.loads
+	for m in flow.sim.model_loads:
+		n += m
+	return n
 
 
 ## Step 3: the confirmed flow steps the frames with both words, up to the live flow's frame; from
@@ -196,16 +246,30 @@ func _add_corrected(f: int, flow: GameFlow) -> void:
 	corrected_rounds.append(flow.fight.rounds_played if flow.fight != null else 0)
 
 
-## A correction that took the tick's budget: no new frame, and the window shrinks when it repeats.
+## A correction over the tick's budget without a load frame: the ceiling, and the window with it,
+## come down by one when it repeats.
 func _overrun() -> void:
-	overruns += 1
 	_overrun_ticks.append(_ticks)
 	while not _overrun_ticks.is_empty() and _overrun_ticks[0] <= _ticks - OVERRUN_TICKS:
 		_overrun_ticks.remove_at(0)
 	if _overrun_ticks.size() >= OVERRUNS_TO_SHRINK and session.window > 1:
-		session.set_window(session.window - 1)
+		ceiling = session.window - 1
+		session.set_window(ceiling)
 		_overrun_ticks.clear()
 		Log.info("netplay: corrections take too long, the prediction window is now %d" % session.window)
+
+
+## The window from this session's own costs, between the cover and the ceiling; none while it is
+## 0 (the two flows of one START differed: no prediction at all).
+func _calibrate() -> void:
+	if session.window == 0:
+		return
+	var p := calibrated(step_usec, copy_usec, session.cover, ceiling)
+	if p < 0 or p == session.window:
+		return
+	session.set_window(p)
+	Log.info("netplay: a step takes %.2f ms, a copy %.2f ms here: the prediction window is now %d" % [
+		NetBench.mean_ms(step_usec), NetBench.mean_ms(copy_usec), session.window])
 
 
 static func _sample(samples: PackedInt32Array, usec: int) -> void:

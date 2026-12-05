@@ -72,14 +72,22 @@ func percentile_ms(fraction: float) -> float:
 	return fraction_ms(step_usec, fraction)
 
 
-## The most frames this machine predicts (HELLO's prediction): one tick's copy and the frames it
-## steps again, with the confirmed flow's step and the new frame's, fit BUDGET_MS at the 99th
-## percentile: copy + (P + 2) · step.
+## The most frames this machine predicts (HELLO's prediction): `affordable` at the 99th percentile
+## of the steps and of the copies (a session's cost more: the game renders meanwhile, and
+## NetRollback calibrates its window from them).
 func prediction() -> int:
-	var step := percentile_ms(0.99)
-	if step <= 0.0 or copy_usec.is_empty():
+	if step_usec.is_empty() or copy_usec.is_empty():
 		return 0
-	return clampi(floori((BUDGET_MS - fraction_ms(copy_usec, 0.99)) / step) - 2, 0, NetProtocol.MAX_PREDICTION)
+	return affordable(percentile_ms(0.99), fraction_ms(copy_usec, 0.99))
+
+
+## The most frames a correction may step again when a step takes `step_ms` and a copy `copy_ms`:
+## the copy and those frames, with the confirmed flow's step and the new frame's, fit BUDGET_MS,
+## copy + (P + 2) · step.
+static func affordable(step_ms: float, copy_ms: float) -> int:
+	if step_ms <= 0.0:
+		return 0
+	return clampi(floori((BUDGET_MS - copy_ms) / step_ms) - 2, 0, NetProtocol.MAX_PREDICTION)
 
 
 func summary() -> String:

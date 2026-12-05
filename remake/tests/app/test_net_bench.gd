@@ -39,3 +39,6 @@ func test_prediction() -> void:
 	expect_equal(b.prediction(), NetProtocol.MAX_PREDICTION, "at most MAX_PREDICTION")
 	b.step_usec = PackedInt32Array([3000])
 	expect_equal(b.prediction(), 0, "a slow machine: lockstep")
+	expect_equal(NetBench.affordable(1.0, 1.0), 5, "(8 − 1) / 1 − 2")
+	expect_equal(NetBench.affordable(0.0, 1.0), 0, "no step measured")
+	expect_equal(NetBench.affordable(2.0, 7.9), 0, "the copy alone fills the budget")

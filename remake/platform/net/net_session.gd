@@ -67,6 +67,9 @@ var rollback := false                      ## from STARTING on: START's choice
 ## From STARTING on: the frames past `confirmed()` the live flow may step (this side's HELLO
 ## prediction in rollback, else 0); `set_window` lowers it.
 var window := 0
+## From STARTING on, in rollback: the frames both sides predict that the measured delay was
+## lowered by (at most ROLLBACK_COVER); a window below it waits for the other side's words often.
+var cover := 0
 var ready_sent := false                    ## `ready` was called: the owner built the session's flow
 
 var _transport: NetTransport
@@ -414,6 +417,7 @@ func _enter_starting() -> void:
 	rollback = start_message.rollback
 	_window_limit = mini(hello.prediction, NetProtocol.MAX_PREDICTION) if rollback else 0
 	window = _window_limit
+	cover = _both_predict() if rollback else 0
 	_predicted.clear()
 	_mismatch = -1
 	_local_words.resize(delay)
@@ -434,11 +438,11 @@ func _send_start() -> void:
 	m.progress = config.progress
 	m.english = config.english if _common_language(config.english) else not config.english
 	_measure_rtt()
-	var cover := mini(mini(hello.prediction, peer_hello.prediction), ROLLBACK_COVER)
-	m.rollback = config.rollback and cover > 0
+	var both := _both_predict()
+	m.rollback = config.rollback and both > 0
 	var measured := auto_delay(rtt_ms, jitter_ms)
 	if m.rollback:
-		measured = maxi(measured - cover, 1)
+		measured = maxi(measured - both, 1)
 	m.delay = clampi(forced_delay, 1, NetProtocol.MAX_DELAY) if forced_delay > 0 else measured
 	var bytes := NetProtocol.encode(m)
 	if bytes.is_empty():
@@ -450,6 +454,11 @@ func _send_start() -> void:
 	Log.info("netplay: start, round trip %d ms ± %d, delay %d, %s" % [rtt_ms, jitter_ms, delay,
 		"rollback (prediction %d and %d)" % [hello.prediction, peer_hello.prediction] if m.rollback else "lockstep"])
 	_enter_starting()
+
+
+## The frames both sides predict, at most ROLLBACK_COVER.
+func _both_predict() -> int:
+	return mini(mini(hello.prediction, peer_hello.prediction), ROLLBACK_COVER)
 
 
 func _check_ready() -> void:

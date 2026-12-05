@@ -58,7 +58,10 @@ func test_vs_session_with_rollback() -> void:
 			return
 		expect(side.fought, "%s reached the fight" % who)
 		expect(r.rollbacks > 0, "%s corrected the live flow: %d" % [who, r.rollbacks])
-		expect(r.deepest <= side.session.window, "%s stepped at most the window again: %d" % [who, r.deepest])
+		expect(r.deepest <= side.session._window_limit, "%s stepped at most its prediction again: %d" % [who, r.deepest])
+		expect(side.session.window >= 1 and side.session.window <= r.ceiling,
+			"%s: the calibrated window %d within 1 and the ceiling %d" % [who, side.session.window, r.ceiling])
+		expect(r.loads_left_out > 0, "%s left the fight's load frames out of the samples" % who)
 		expect_equal(r.drifts, 0, "%s: the live flow never drifted from the confirmed one" % who)
 		_expect_replay(side)
 		Log.info("test_net_rollback: " + r.summary())
@@ -82,7 +85,10 @@ func test_uneven_predictions() -> void:
 			expect_equal(side.rollback.drifts, 0, "%s: no drift" % [pair])
 			_expect_replay(side)
 		if predicting:
-			expect_equal([sides[0].session.window, sides[1].session.window], [8, 2], "each side's own window")
+			expect_equal([sides[0].session._window_limit, sides[1].session._window_limit], [8, 2], "each side's own prediction")
+			for side: Peer in sides:
+				expect(side.session.window <= side.rollback.ceiling and side.rollback.ceiling <= side.session._window_limit,
+					"%s: the window within the ceiling, the ceiling within the prediction" % [pair])
 
 
 func test_drift_of_a_confirmed_flow_ends_with_desync() -> void:
