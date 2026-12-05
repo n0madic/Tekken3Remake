@@ -1,0 +1,447 @@
+extends TestSuite
+## Netplay sessions: two NetSessions over a seeded in-memory link (LoopbackTransport), from the
+## handshake through lockstep to their end.
+
+const LOG_PATH := "user://test_net_session_log.bin"
+const ESCAPE_CHANCE := 0.02
+
+
+## One side: its session and what the test fed it and got from it.
+class TestSide:
+	extends RefCounted
+	var session: NetSession
+	var rng := RandomNumberGenerator.new()
+	var delivered := PackedInt32Array()    ## per frame: player 1 pad, player 2 pad, Escape mask
+	var recorded: Dictionary[int, int] = {}    ## frame → the local word it was given
+	var active := true                     ## false: the process is frozen (no poll, no advance)
+	var slow_every := 0                    ## > 0: leaves out every n-th tick (a slow machine)
+	var skips := 0
+	var stalls := 0
+	var digest := 0                        ## a stand-in StateDigest over the delivered pads
+	var corrupt_at := -1                   ## frame whose digest this side gets wrong
+	var ready_digest := 1
+
+	func frames() -> int:
+		return delivered.size() / 3
+
+
+## Two sides over one link, and the clock.
+class TestNet:
+	extends RefCounted
+	var link: LoopbackTransport.Link
+	var ends: Array[LoopbackTransport] = []
+	var host: TestSide
+	var client: TestSide
+	var now := 0
+	var ticks := 0
+
+	func sides() -> Array[TestSide]:
+		return [host, client]
+
+	## One 60 Hz tick (16 or 17 ms; `step_ms` when given) of both sides.
+	func tick(step_ms := 0) -> void:
+		ticks += 1
+		now += step_ms if step_ms > 0 else ticks * 1000 / 60 - (ticks - 1) * 1000 / 60
+		link.now_ms = now
+		for side: TestSide in sides():
+			_tick(side)
+
+	func _tick(side: TestSide) -> void:
+		if not side.active:
+			return
+		var s := side.session
+		s.poll(now)
+		if s.state == NetSession.State.STARTING:
+			s.ready(side.ready_digest)
+		if s.state != NetSession.State.RUNNING:
+			return
+		if side.slow_every > 0 and ticks % side.slow_every == 0:
+			return
+		if s.should_skip_tick():
+			side.skips += 1
+			return
+		var word := side.rng.randi() & NetProtocol.PAD_MASK
+		if side.rng.randf() < ESCAPE_CHANCE:
+			word |= NetProtocol.ESCAPE_BIT
+		if not side.recorded.has(s.frame + s.delay):
+			side.recorded[s.frame + s.delay] = word
+		var pads := s.advance(word)
+		if pads.is_empty():
+			side.stalls += 1
+			return
+		side.delivered.append_array(pads)
+		side.digest = hash([side.digest, pads])
+		if s.frame % NetSession.CHECKPOINT_INTERVAL == 0:
+			s.checkpoint(s.frame, side.digest ^ (1 if s.frame == side.corrupt_at else 0))
+
+	func run(count: int, step_ms := 0) -> void:
+		for i in count:
+			tick(step_ms)
+
+	## Ticks until `done` holds (at most `limit` ticks); whether it did.
+	func run_until(done: Callable, limit := 2000, step_ms := 0) -> bool:
+		for i in limit:
+			if done.call():
+				return true
+			tick(step_ms)
+		return done.call() as bool
+
+	func both(s: NetSession.State) -> bool:
+		return host.session.state == s and client.session.state == s
+
+
+static func _digest(fill: int) -> PackedByteArray:
+	var d := PackedByteArray()
+	d.resize(NetProtocol.DIGEST_SIZE)
+	d.fill(fill)
+	return d
+
+
+static func _hello(ja := 2, en := 3, source := "jp_rev1", sim := 1) -> NetProtocol.Hello:
+	var m := NetProtocol.Hello.new()
+	m.source = source
+	m.sim_digest = _digest(sim)
+	m.ja_digest = _digest(ja)
+	m.en_digest = _digest(en)
+	return m
+
+
+static func _config(english := false) -> NetProtocol.Start:
+	var m := NetProtocol.Start.new()
+	m.seed = 0x12345678
+	m.english = english
+	m.rules = 0x5A5
+	for i in m.progress.size():
+		m.progress[i] = (i * 31) & 0xFF
+	return m
+
+
+## A bad network: 30 ms ± 20, a fifth of the input packets lost, some duplicated or held back.
+static func _bad_link(seed := 11) -> LoopbackTransport.Link:
+	var link := LoopbackTransport.Link.new(seed)
+	link.latency_ms = 30
+	link.jitter_ms = 20
+	link.loss = 0.2
+	link.duplicate = 0.1
+	link.reorder = 0.1
+	return link
+
+
+static func _net(link: LoopbackTransport.Link, host_hello := _hello(), client_hello := _hello(),
+		config := _config(), forced_delay := 0) -> TestNet:
+	var net := TestNet.new()
+	net.link = link
+	net.ends = LoopbackTransport.pair(link)
+	net.host = TestSide.new()
+	net.host.session = NetSession.new(net.ends[0], true, host_hello, config)
+	net.host.session.forced_delay = forced_delay
+	net.host.rng.seed = 101
+	net.client = TestSide.new()
+	net.client.session = NetSession.new(net.ends[1], false, client_hello)
+	net.client.rng.seed = 202
+	for side: TestSide in net.sides():
+		side.session.begin(0)
+	return net
+
+
+## A running session over `link` (both READY with the same digest).
+func _running(link: LoopbackTransport.Link, forced_delay := 0) -> TestNet:
+	var net := _net(link, _hello(), _hello(), _config(), forced_delay)
+	expect(net.run_until(net.both.bind(NetSession.State.RUNNING)), "both sides run")
+	return net
+
+
+## Both sides delivered the same pads; the first `delay` frames are zeros; every later frame
+## carries the words the sides were given `delay` frames earlier.
+func _expect_lockstep(net: TestNet) -> void:
+	var count := mini(net.host.frames(), net.client.frames())
+	expect_equal(net.host.delivered.slice(0, count * 3), net.client.delivered.slice(0, count * 3), "identical pads on both sides")
+	var delay := net.host.session.delay
+	expect_equal(net.client.session.delay, delay, "one delay")
+	for side: TestSide in net.sides():
+		var local := side.session.local_player
+		for f in side.frames():
+			var pad := side.delivered[f * 3 + local]
+			var escape := (side.delivered[f * 3 + 2] >> local) & 1
+			if f < delay:
+				expect_equal(side.delivered.slice(f * 3, f * 3 + 3), PackedInt32Array([0, 0, 0]), "frame %d is empty" % f)
+				continue
+			var word := side.recorded[f]
+			if pad != word & NetProtocol.PAD_MASK or escape != int(word & NetProtocol.ESCAPE_BIT != 0):
+				failures.append("player %d's frame %d: %x, given %x" % [local + 1, f, pad | escape << 16, word])
+				return
+
+
+func test_compatible_handshake_agrees_on_the_start() -> void:
+	var net := _net(_bad_link(), _hello(), _hello(), _config(true))
+	expect(net.run_until(net.both.bind(NetSession.State.RUNNING)), "both sides run")
+	var a := net.host.session.start_message
+	var b := net.client.session.start_message
+	if a == null or b == null:
+		failures.append("no START")
+		return
+	expect_equal(NetProtocol.encode(b), NetProtocol.encode(a), "the client got the host's START")
+	expect_equal(b.seed, 0x12345678)
+	expect_equal(b.rules, 0x5A5)
+	expect_equal(b.progress, _config().progress)
+	expect_equal(b.english, true, "the host's preferred language")
+	expect_equal(net.host.session.local_player, 0)
+	expect_equal(net.client.session.local_player, 1)
+	expect(net.client.session.peer_hello != null and net.host.session.peer_hello != null, "both HELLOs kept")
+
+
+func test_text_language_choice() -> void:
+	# [host ja, host en, client ja, client en, host prefers English, chosen English (-1 = refused)]
+	var cases: Array[Array] = [
+		[2, 3, 2, 3, true, 1],
+		[2, 3, 2, 3, false, 0],
+		[2, 3, 2, 0, true, 0],          # the client has no English: the common Japanese
+		[2, 0, 2, 3, true, 0],          # the host prefers what it lacks
+		[2, 3, 0, 3, false, 1],
+		[2, 3, 9, 3, false, 1],         # other Japanese move lists are not in common
+		[2, 0, 0, 3, false, -1],
+		[2, 0, 9, 0, true, -1],
+	]
+	for c: Array in cases:
+		var net := _net(LoopbackTransport.Link.new(), _hello(c[0] as int, c[1] as int),
+				_hello(c[2] as int, c[3] as int), _config(c[4] as bool))
+		var expected := c[5] as int
+		if expected < 0:
+			net.run_until(net.both.bind(NetSession.State.ENDED), 200)
+			for side: TestSide in net.sides():
+				expect_equal(side.session.end_reason, NetSession.EndReason.INCOMPATIBLE, "%s: refused" % str(c))
+			continue
+		expect(net.run_until(net.both.bind(NetSession.State.RUNNING), 200), "%s: both run" % str(c))
+		for side: TestSide in net.sides():
+			var start := side.session.start_message
+			expect(start != null and start.english == (expected == 1), "%s: English %d" % [str(c), expected])
+
+
+func test_refused_on_source_data_and_version() -> void:
+	var source := _net(LoopbackTransport.Link.new(), _hello(), _hello(2, 3, "usa"))
+	source.run_until(source.both.bind(NetSession.State.ENDED), 200)
+	var data := _net(LoopbackTransport.Link.new(), _hello(), _hello(2, 3, "jp_rev1", 7))
+	data.run_until(data.both.bind(NetSession.State.ENDED), 200)
+	for net: TestNet in [source, data]:
+		for side: TestSide in net.sides():
+			expect_equal(side.session.end_reason, NetSession.EndReason.INCOMPATIBLE, "refused")
+	expect(source.host.session.end_detail.contains("usa"), "the detail names the other source")
+	expect(data.client.session.end_detail.contains("data"), "the detail names the data")
+	# A peer of another protocol version.
+	var link := LoopbackTransport.Link.new()
+	var ends := LoopbackTransport.pair(link)
+	var session := NetSession.new(ends[0], true, _hello(), _config())
+	session.begin(0)
+	session.poll(0)
+	ends[1].poll()
+	var hello := NetProtocol.encode(_hello())
+	hello.encode_u16(4, NetProtocol.VERSION + 1)
+	ends[1].send_reliable(hello)
+	session.poll(0)
+	expect_equal(session.end_reason, NetSession.EndReason.INCOMPATIBLE, "another version refused")
+	expect(session.end_detail.contains("version"), "the detail names the version")
+
+
+func test_delay_from_round_trip() -> void:
+	expect_equal(NetSession.auto_delay(0, 0), 1)
+	expect_equal(NetSession.auto_delay(80, 0), 4, "40 ms one way: 3 frames, plus one")
+	expect_equal(NetSession.auto_delay(80, 20), 5)
+	expect_equal(NetSession.auto_delay(1000, 0), NetProtocol.MAX_DELAY, "at most 8")
+	# [one-way latency ms, jitter ms, expected delay (0 = the formula over the measurement)]
+	for c: Array in [[40, 0, 4], [5, 0, 2], [200, 0, 8], [20, 30, 0]]:
+		var link := LoopbackTransport.Link.new(5)
+		link.latency_ms = c[0] as int
+		link.jitter_ms = c[1] as int
+		var net := _net(link)
+		expect(net.run_until(net.both.bind(NetSession.State.RUNNING), 3000, 1), "%s: both run" % str(c))
+		var host := net.host.session
+		var expected := c[2] as int
+		if expected == 0:
+			expected = NetSession.auto_delay(host.rtt_ms, host.jitter_ms)
+			expect(host.jitter_ms > 0, "%s: jitter measured" % str(c))
+		expect_equal(host.delay, expected, "%s: delay (round trip %d ± %d)" % [str(c), host.rtt_ms, host.jitter_ms])
+		expect_equal(net.client.session.delay, host.delay, "%s: the client's delay" % str(c))
+	var forced := _running(LoopbackTransport.Link.new(), 3)
+	expect_equal(forced.host.session.delay, 3, "a forced delay")
+	expect_equal(forced.client.session.delay, 3, "a forced delay reaches the client")
+
+
+func test_lockstep_over_a_bad_network() -> void:
+	var link := _bad_link()
+	var net := _running(link)
+	net.run(1200)
+	for side: TestSide in net.sides():
+		expect_equal(side.session.state, NetSession.State.RUNNING, "still running")
+		expect(side.frames() > 1000, "frames delivered: %d" % side.frames())
+	expect(link.lost > 0 and link.duplicated > 0 and link.held_back > 0, "the network was bad")
+	_expect_lockstep(net)
+
+
+func test_lockstep_with_every_delay() -> void:
+	for delay in range(1, NetProtocol.MAX_DELAY + 1):
+		var net := _running(_bad_link(delay), delay)
+		net.run(240)
+		# 30 ± 20 ms one way asks for a delay of 5: below it the sides stall often but keep going.
+		var least := 230 if delay >= 6 else 80
+		expect(net.host.frames() > least, "delay %d: %d frames delivered" % [delay, net.host.frames()])
+		_expect_lockstep(net)
+
+
+func test_stall_while_the_peer_is_silent() -> void:
+	var net := _running(LoopbackTransport.Link.new(), 4)
+	net.run(120)
+	net.client.active = false
+	net.run(60)
+	var host := net.host.session
+	expect(host.stalled_ms() > NetSession.WAIT_MESSAGE_MS, "stalled for %d ms" % host.stalled_ms())
+	expect(host.waiting(), "waiting for the opponent")
+	var stalled_at := net.host.frames()
+	net.run(30)
+	expect_equal(net.host.frames(), stalled_at, "no frame without the peer's input")
+	expect_equal(host.state, NetSession.State.RUNNING, "a stall is not an end")
+	net.client.active = true
+	net.run(120)
+	expect(not host.waiting(), "running again")
+	expect(net.host.frames() > stalled_at + 60, "frames delivered after the stall")
+	_expect_lockstep(net)
+
+
+func test_lost_when_the_peer_stops() -> void:
+	var net := _running(LoopbackTransport.Link.new())
+	net.run(60)
+	net.client.active = false
+	net.run(NetSession.LOST_MS * 60 / 1000 - 10)
+	expect_equal(net.host.session.state, NetSession.State.RUNNING, "still waiting before 5 s")
+	net.run(20)
+	expect_equal(net.host.session.end_reason, NetSession.EndReason.LOST, "lost after 5 s")
+	net.client.active = true
+	net.run(10)
+	expect_equal(net.client.session.state, NetSession.State.ENDED, "the frozen side learns it on waking")
+
+
+func test_lost_when_the_connection_closes() -> void:
+	var link := LoopbackTransport.Link.new()
+	var net := _running(link)
+	net.run(30)
+	net.ends[1].close()
+	net.run(5)
+	expect_equal(net.host.session.end_reason, NetSession.EndReason.LOST, "a closed connection is lost")
+
+
+func test_bye_ends_both_sides() -> void:
+	var net := _running(_bad_link())
+	net.run(90)
+	net.host.session.end(NetSession.EndReason.QUIT)
+	expect(net.run_until(net.both.bind(NetSession.State.ENDED), 60), "both ended")
+	expect_equal(net.client.session.end_reason, NetSession.EndReason.QUIT, "the client learns the host quit")
+	expect(net.client.session.ended_by_peer and not net.host.session.ended_by_peer, "who ended it")
+	var normal := _running(_bad_link())
+	normal.run(90)
+	for side: TestSide in normal.sides():
+		side.session.end(NetSession.EndReason.NORMAL)
+	normal.run(30)
+	for side: TestSide in normal.sides():
+		expect_equal(side.session.end_reason, NetSession.EndReason.NORMAL, "a normal end on both sides")
+		expect(not side.session.ended_by_peer, "each side ended by itself")
+
+
+func test_desync_on_start_digest() -> void:
+	var net := _net(_bad_link())
+	net.client.ready_digest = 2
+	expect(net.run_until(net.both.bind(NetSession.State.ENDED), 300), "both ended")
+	for side: TestSide in net.sides():
+		expect_equal(side.session.end_reason, NetSession.EndReason.DESYNC, "different start states")
+		expect_equal(side.frames(), 0, "no frame ran")
+
+
+func test_desync_on_checkpoint() -> void:
+	var net := _running(_bad_link())
+	net.client.corrupt_at = 120
+	net.run(400)
+	var details := PackedStringArray()
+	for side: TestSide in net.sides():
+		expect_equal(side.session.end_reason, NetSession.EndReason.DESYNC, "checkpoint mismatch")
+		details.append(side.session.end_detail)
+	expect(details.has("frame 120"), "the frame of the mismatch: %s" % str(details))
+	var clean := _running(_bad_link())
+	clean.run(400)
+	expect(clean.both(NetSession.State.RUNNING), "equal checkpoints keep running")
+
+
+func test_tick_skip_when_one_side_runs_ahead() -> void:
+	var even := _running(LoopbackTransport.Link.new(), 4)
+	even.link.latency_ms = 30
+	even.run(300)                         # time to even out how the two sides started
+	var settled := even.host.skips + even.client.skips
+	even.run(600)
+	expect_equal(even.host.skips + even.client.skips, settled, "no skip once both keep pace")
+	var net := _running(LoopbackTransport.Link.new(), 4)
+	net.client.slow_every = 4
+	net.run(600)
+	expect(net.host.skips > 0, "the side ahead skips ticks")
+	expect_equal(net.client.skips, 0, "the side behind never skips")
+	_expect_lockstep(net)
+
+
+func test_malformed_packets() -> void:
+	var link := LoopbackTransport.Link.new()
+	var ends := LoopbackTransport.pair(link)
+	var session := NetSession.new(ends[0], true, _hello(), _config())
+	session.begin(0)
+	session.poll(0)
+	ends[1].poll()
+	var garbage := PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8])
+	for i in NetSession.MALFORMED_LIMIT:
+		ends[1].send_unreliable(garbage)
+	ends[1].send_unreliable(NetProtocol.encode(NetProtocol.InputFrames.new()))   # a valid ping
+	for i in NetSession.MALFORMED_LIMIT:
+		ends[1].send_unreliable(garbage)
+	session.poll(1)
+	expect_equal(session.state, NetSession.State.HANDSHAKE, "a valid packet resets the count")
+	ends[1].send_unreliable(garbage)
+	session.poll(2)
+	expect_equal(session.end_reason, NetSession.EndReason.PROTOCOL, "31 malformed packets in a row")
+
+
+func test_connection_failures() -> void:
+	var link := LoopbackTransport.Link.new()
+	link.refuse = "connection refused"
+	var net := _net(link)
+	net.run(5)
+	expect_equal(net.client.session.end_reason, NetSession.EndReason.FAILED)
+	expect_equal(net.client.session.end_detail, "connection refused", "the transport's reason")
+	var silent := LoopbackTransport.Link.new()
+	silent.connect_ms = 1 << 40
+	var waiting := _net(silent)
+	waiting.run(NetSession.CONNECT_TIMEOUT_MS * 60 / 1000 + 10)
+	expect_equal(waiting.client.session.end_reason, NetSession.EndReason.FAILED, "no answer from the host")
+	expect_equal(waiting.host.session.state, NetSession.State.CONNECTING, "the host waits for a peer")
+
+
+func test_session_log() -> void:
+	var net := _running(_bad_link(), 2)
+	net.run(200)
+	net.host.session.end(NetSession.EndReason.QUIT)
+	var host := net.host.session
+	expect_equal(host.save_log(LOG_PATH), OK, "log written")
+	var back := NetLog.from_bytes(FileAccess.get_file_as_bytes(LOG_PATH))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(LOG_PATH))
+	if not expect(back != null, "log read back"):
+		return
+	expect_equal(back.to_bytes(), host.session_log().to_bytes(), "the same log")
+	expect_equal(back.frames(), net.host.frames(), "a pair per frame")
+	expect_equal(back.seed, 0x12345678)
+	expect_equal(back.delay, 2)
+	expect_equal(back.progress, _config().progress)
+	expect_equal(back.end_reason, NetSession.EndReason.QUIT)
+	expect_equal(back.checkpoints.size(), 2 * (net.host.frames() / NetSession.CHECKPOINT_INTERVAL), "every checkpoint")
+	for f in back.frames():
+		var pads := net.host.delivered.slice(f * 3, f * 3 + 3)
+		var p0 := back.pads[f * 2]
+		var p1 := back.pads[f * 2 + 1]
+		if p0 & NetProtocol.PAD_MASK != pads[0] or p1 & NetProtocol.PAD_MASK != pads[1] \
+				or (p0 >> 16) | (p1 >> 16) << 1 != pads[2]:
+			failures.append("frame %d of the log differs" % f)
+			break
+	var bytes := back.to_bytes()
+	expect(NetLog.from_bytes(bytes.slice(0, bytes.size() - 1)) == null, "a truncated log is refused")

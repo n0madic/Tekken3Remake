@@ -1,0 +1,559 @@
+class_name NetSession
+extends RefCounted
+## One stage-1 netplay session (remake-plan.md): delay-based lockstep over a NetTransport, where
+## the two sides exchange nothing but their 16-bit pad words per frame (the core simulation is
+## deterministic). No Node and no clock of its own: the owner calls `poll(now_ms)` every tick with
+## its time, so the tests drive it deterministically.
+##
+## IDLE → CONNECTING (`begin`) → HANDSHAKE (transport connected: HELLO both ways, pings) →
+## STARTING (the host chose the delay and sent START; the owner builds the flow from
+## `start_message` and calls `ready` with its StateDigest) → RUNNING (both READY digests equal;
+## `advance` gives each frame's pads) → ENDED (`end_reason`, `end_detail`).
+##
+## Input: the word sampled on the tick that first asks for frame `frame` belongs to frame
+## `frame + delay`, recorded once; while the other side's word for `frame` is missing, `advance`
+## stalls and samples nothing, so the delay stays exactly `delay` frames. Frames 0..delay-1 are
+## zeros on both sides. Every `advance` (stalled or not) sends all local frames the other side has
+## not acknowledged.
+
+enum State { IDLE, CONNECTING, HANDSHAKE, STARTING, RUNNING, ENDED }
+## Why a session ended; also the reason a BYE carries.
+enum EndReason { NONE, NORMAL, QUIT, LOST, DESYNC, INCOMPATIBLE, PROTOCOL, FAILED }
+
+const FRAME_MS := 1000.0 / 60.0
+const PING_SAMPLES := 5                    ## round trips measured before the host picks the delay
+const PING_INTERVAL_MS := 15               ## pings while there is no input stream yet
+const KEEPALIVE_MS := 50                   ## an INPUT from `poll` when `advance` has sent none
+const WAIT_MESSAGE_MS := 500               ## a stall this long shows "Waiting for opponent…"
+const LOST_MS := 5000                      ## no valid packet this long ends the session
+const CONNECT_TIMEOUT_MS := 10000          ## a join attempt (the host waits for a peer forever)
+const MALFORMED_LIMIT := 30                ## more malformed packets in a row end the session
+const CHECKPOINT_INTERVAL := 60            ## frames between the owner's `checkpoint` calls
+const SYNC_WINDOW := 60                    ## frames over which the frame advantage is averaged
+const INPUT_WINDOW := 256                  ## remote frames accepted beyond the last contiguous one
+const CHECKPOINT_KEEP := 1024              ## frames of checkpoints kept for comparison
+const MAX_RTT_MS := 60000                  ## longer round trips are bogus samples
+
+var state := State.IDLE
+var end_reason := EndReason.NONE
+var end_detail := ""
+var ended_by_peer := false                 ## the other side's BYE ended the session
+var is_host := false
+var local_player := 0                      ## 0 for the host (player 1), 1 for the client
+## The delay the host uses instead of measuring (1..MAX_DELAY); 0 = choose from the round trip.
+var forced_delay := 0
+var delay := 0                             ## frames, from STARTING on
+var rtt_ms := 0                            ## averaged round trip, rounded
+var jitter_ms := 0                         ## half the spread of the handshake's round trips
+var hello: NetProtocol.Hello               ## this side's
+var peer_hello: NetProtocol.Hello          ## the other side's, once received and compatible
+## The host's wishes (seed, english preference, rules, progress); unused on the client.
+var config: NetProtocol.Start
+## The agreed configuration (delay and language decided), from STARTING on; null before.
+var start_message: NetProtocol.Start
+var frame := 0                             ## the next frame `advance` delivers
+
+var _transport: NetTransport
+var _now := 0
+var _began_ms := 0
+var _last_receive_ms := 0
+var _last_input_ms := -1
+var _malformed_run := 0
+var _rtt_samples := PackedInt32Array()
+var _rtt := 0.0                            ## averaged round trip
+var _last_echo := 0
+var _peer_ping := 0                        ## the other side's last ping and when it arrived
+var _peer_ping_at := 0
+var _ready_sent := false
+var _ready_digest := 0
+var _ready_at := 0
+var _peer_ready := false
+var _peer_ready_digest := 0
+var _local_words := PackedInt32Array()     ## per frame from 0
+var _remote_words := PackedInt32Array()
+var _remote_known := PackedByteArray()
+var _remote_contiguous := 0                ## remote frames held from 0 without a gap
+var _peer_ack := -1                        ## the last local frame the other side holds without a gap
+var _peer_next := -1                       ## the other side's latest `frame`
+var _stall_since := -1
+var _local_checkpoints: Dictionary[int, int] = {}
+var _peer_checkpoints: Dictionary[int, int] = {}
+var _latest_checkpoint := -1
+var _latest_digest := 0
+var _log_checkpoints := PackedInt64Array()
+var _advantage_sum := 0.0
+var _advantage_count := 0
+
+
+## `host_config` is the host's START template (its delay and language are decided here); the
+## client passes null. `hello` describes this side's data.
+func _init(transport: NetTransport, host: bool, this_hello: NetProtocol.Hello,
+		host_config: NetProtocol.Start = null) -> void:
+	_transport = transport
+	is_host = host
+	local_player = 0 if host else 1
+	hello = this_hello
+	config = host_config if host_config != null or not host else NetProtocol.Start.new()
+
+
+## The delay for a measured round trip: the frames a packet takes one way at worst, plus one.
+static func auto_delay(rtt: int, jitter: int) -> int:
+	return clampi(ceili((rtt * 0.5 + jitter) / FRAME_MS) + 1, 1, NetProtocol.MAX_DELAY)
+
+
+func begin(now_ms: int) -> void:
+	if state != State.IDLE:
+		return
+	_now = now_ms
+	_began_ms = now_ms
+	state = State.CONNECTING
+
+
+## Receives and handles the packets of this tick, sends pings and keepalives and runs the
+## timeouts. Call once per tick, before `advance`.
+func poll(now_ms: int) -> void:
+	_now = now_ms
+	if state == State.IDLE:
+		return
+	var packets := _transport.poll()
+	if state == State.ENDED:
+		return                              # a closing transport still gets serviced
+	if state == State.CONNECTING:
+		match _transport.state:
+			NetTransport.State.CONNECTED:
+				_enter_handshake()
+			NetTransport.State.FAILED, NetTransport.State.CLOSED:
+				_finish(EndReason.FAILED, _transport.error_text if _transport.error_text else "connection failed")
+				return
+			_:
+				if not is_host and _now - _began_ms > CONNECT_TIMEOUT_MS:
+					end(EndReason.FAILED, "no answer from the host")
+				return
+	for bytes: PackedByteArray in packets:
+		_receive(bytes)
+		if state == State.ENDED:
+			return
+	if _transport.state != NetTransport.State.CONNECTED:
+		_finish(EndReason.LOST, _transport.error_text if _transport.error_text else "connection closed")
+		return
+	if _now - _last_receive_ms > LOST_MS:
+		end(EndReason.LOST, "no packets for %d s" % (LOST_MS / 1000))
+		return
+	match state:
+		State.HANDSHAKE:
+			if is_host and peer_hello != null and _rtt_samples.size() >= PING_SAMPLES:
+				_send_start()
+			else:
+				_send_input_after(PING_INTERVAL_MS)
+		State.STARTING:
+			_send_input_after(PING_INTERVAL_MS)
+		State.RUNNING:
+			_send_input_after(KEEPALIVE_MS)
+
+
+## Called in STARTING once the flow is built from `start_message`: sends READY with its digest.
+## RUNNING once the other side's READY is here with the same digest, DESYNC if it differs.
+func ready(start_digest: int) -> void:
+	if state != State.STARTING or _ready_sent:
+		return
+	_ready_sent = true
+	_ready_digest = start_digest
+	_ready_at = _now
+	var m := NetProtocol.Ready.new()
+	m.digest = start_digest
+	_transport.send_reliable(NetProtocol.encode(m))
+	_check_ready()
+
+
+## The pads of frame `frame` as [player 1 pad, player 2 pad, Escape mask (bit 0 player 1, bit 1
+## player 2)], then `frame` moves on; empty while the other side's word is missing (a stall) or
+## outside RUNNING. `local_word` is this tick's pad word (bit 16 Escape); it becomes frame
+## `frame + delay` the first time that frame is asked for, and is ignored while stalled.
+func advance(local_word: int) -> PackedInt32Array:
+	if state != State.RUNNING:
+		return PackedInt32Array()
+	if _local_words.size() == frame + delay:
+		_local_words.append(local_word & NetProtocol.WORD_MASK)
+	_send_input()
+	_sample_advantage()
+	if frame >= _remote_contiguous:
+		if _stall_since < 0:
+			_stall_since = _now
+		return PackedInt32Array()
+	var words := _pair(frame)
+	frame += 1
+	_stall_since = -1
+	var escape := 0
+	for player in 2:
+		if words[player] & NetProtocol.ESCAPE_BIT:
+			escape |= 1 << player
+	return PackedInt32Array([words[0] & NetProtocol.PAD_MASK, words[1] & NetProtocol.PAD_MASK, escape])
+
+
+## This side's StateDigest after frame `frame_number` (every CHECKPOINT_INTERVAL frames). A
+## different digest of the other side for the same frame ends the session with DESYNC.
+func checkpoint(frame_number: int, digest: int) -> void:
+	if state != State.RUNNING:
+		return
+	_local_checkpoints[frame_number] = digest
+	_latest_checkpoint = frame_number
+	_latest_digest = digest
+	_log_checkpoints.append(frame_number)
+	_log_checkpoints.append(digest)
+	for f: int in _local_checkpoints.keys():
+		if f < frame_number - CHECKPOINT_KEEP:
+			_local_checkpoints.erase(f)
+	for f: int in _peer_checkpoints.keys():
+		if f < frame_number:
+			_peer_checkpoints.erase(f)
+	if _peer_checkpoints.has(frame_number):
+		_compare_checkpoint(frame_number, _peer_checkpoints[frame_number])
+
+
+## Whether to leave this tick out (no `advance`): true at most once per SYNC_WINDOW frames, when
+## this side ran ahead of the other by more than a frame on average, so the two clocks stay
+## together instead of one side stalling again and again.
+func should_skip_tick() -> bool:
+	if state != State.RUNNING or _advantage_count < SYNC_WINDOW:
+		return false
+	var average := _advantage_sum / _advantage_count
+	_advantage_sum = 0.0
+	_advantage_count = 0
+	return average > 1.0
+
+
+## How long the session has been waiting for the other side: the current stall, or the wait for
+## its READY; 0 when not waiting.
+func stalled_ms() -> int:
+	if state == State.RUNNING and _stall_since >= 0:
+		return _now - _stall_since
+	if state == State.STARTING and _ready_sent:
+		return _now - _ready_at
+	return 0
+
+
+## Whether to show "Waiting for opponent…".
+func waiting() -> bool:
+	return stalled_ms() >= WAIT_MESSAGE_MS
+
+
+## Ends the session (BYE to the other side when connected). Nothing happens once ENDED.
+func end(reason: EndReason, detail := "") -> void:
+	if state == State.ENDED:
+		return
+	if state != State.IDLE and _transport.state == NetTransport.State.CONNECTED:
+		var m := NetProtocol.Bye.new()
+		m.reason = reason
+		_transport.send_reliable(NetProtocol.encode(m))
+	_finish(reason, detail)
+
+
+## The session so far: configuration, both players' words per simulated frame, checkpoints.
+func session_log() -> NetLog:
+	var result := NetLog.new()
+	result.source = hello.source
+	result.sim_digest = hello.sim_digest
+	if start_message != null:
+		result.seed = start_message.seed
+		result.rules = start_message.rules
+		result.english = start_message.english
+		result.progress = start_message.progress
+	result.local_player = local_player
+	result.delay = delay
+	result.pads.resize(frame * 2)
+	for f in frame:
+		var words := _pair(f)
+		result.pads[f * 2] = words[0]
+		result.pads[f * 2 + 1] = words[1]
+	result.checkpoints = _log_checkpoints
+	result.end_reason = end_reason
+	result.end_detail = end_detail
+	return result
+
+
+func save_log(path: String) -> Error:
+	var err := session_log().save(path)
+	if err != OK:
+		Log.warning("netplay: cannot write the session log %s (%s)" % [path, error_string(err)])
+	return err
+
+
+func _finish(reason: EndReason, detail: String) -> void:
+	end_reason = reason
+	end_detail = detail
+	state = State.ENDED
+	_transport.close()
+	Log.info("netplay: session ended: %s%s" % [EndReason.keys()[reason], " (%s)" % detail if detail else ""])
+
+
+func _enter_handshake() -> void:
+	_last_receive_ms = _now
+	state = State.HANDSHAKE
+	_transport.send_reliable(NetProtocol.encode(hello))
+	_send_input()
+
+
+## Both sides' input buffers with the agreed delay: frames 0..delay-1 are zeros already held.
+func _enter_starting() -> void:
+	frame = 0
+	_local_words.resize(delay)
+	_local_words.fill(0)
+	_remote_words.resize(delay)
+	_remote_words.fill(0)
+	_remote_known.resize(delay)
+	_remote_known.fill(1)
+	_remote_contiguous = delay
+	_peer_ack = delay - 1
+	state = State.STARTING
+
+
+func _send_start() -> void:
+	var m := NetProtocol.Start.new()
+	m.seed = config.seed
+	m.rules = config.rules
+	m.progress = config.progress
+	m.english = config.english if _common_language(config.english) else not config.english
+	_measure_rtt()
+	m.delay = clampi(forced_delay, 1, NetProtocol.MAX_DELAY) if forced_delay > 0 else auto_delay(rtt_ms, jitter_ms)
+	var bytes := NetProtocol.encode(m)
+	if bytes.is_empty():
+		end(EndReason.FAILED, "the session configuration does not fit the protocol")
+		return
+	start_message = m
+	delay = m.delay
+	_transport.send_reliable(bytes)
+	Log.info("netplay: start, round trip %d ms ± %d, delay %d" % [rtt_ms, jitter_ms, delay])
+	_enter_starting()
+
+
+func _check_ready() -> void:
+	if not (_ready_sent and _peer_ready):
+		return
+	if _ready_digest != _peer_ready_digest:
+		end(EndReason.DESYNC, "the start states differ")
+	else:
+		state = State.RUNNING
+
+
+func _receive(bytes: PackedByteArray) -> void:
+	var m := NetProtocol.decode(bytes)
+	if m == null:
+		var version := NetProtocol.peek_version(bytes)
+		if version >= 0 and version != NetProtocol.VERSION and peer_hello == null:
+			end(EndReason.INCOMPATIBLE, "protocol version %d, this side has %d" % [version, NetProtocol.VERSION])
+			return
+		_malformed("undecodable packet")
+		return
+	var valid := false
+	match m.type:
+		NetProtocol.HELLO:
+			valid = _on_hello(m as NetProtocol.Hello)
+		NetProtocol.START:
+			valid = _on_start(m as NetProtocol.Start)
+		NetProtocol.READY:
+			valid = _on_ready(m as NetProtocol.Ready)
+		NetProtocol.INPUT:
+			valid = _on_input(m as NetProtocol.InputFrames)
+		NetProtocol.BYE:
+			_on_bye(m as NetProtocol.Bye)
+			return
+	if state == State.ENDED:
+		return
+	if not valid:
+		_malformed("unexpected message %d in state %s" % [m.type, State.keys()[state]])
+		return
+	_malformed_run = 0
+	_last_receive_ms = _now
+
+
+func _malformed(what: String) -> void:
+	_malformed_run += 1
+	Log.debug("netplay: dropped a packet: " + what)
+	if _malformed_run > MALFORMED_LIMIT:
+		end(EndReason.PROTOCOL, "malformed packets")
+
+
+func _on_hello(m: NetProtocol.Hello) -> bool:
+	if state != State.HANDSHAKE or peer_hello != null:
+		return false
+	var refusal := ""
+	if m.source != hello.source:
+		refusal = "the other side's game is converted from '%s', this side's from '%s'" % [m.source, hello.source]
+	elif m.sim_digest != hello.sim_digest:
+		refusal = "the game data differ"
+	else:
+		peer_hello = m
+		if not (_common_language(true) or _common_language(false)):
+			refusal = "no move list language in common"
+	if refusal:
+		end(EndReason.INCOMPATIBLE, refusal)
+	return true
+
+
+func _on_start(m: NetProtocol.Start) -> bool:
+	if is_host or state != State.HANDSHAKE or peer_hello == null:
+		return false
+	if not _common_language(m.english):
+		end(EndReason.INCOMPATIBLE, "the host chose a move list language this side lacks")
+		return true
+	start_message = m
+	delay = m.delay
+	_measure_rtt()
+	_enter_starting()
+	return true
+
+
+func _on_ready(m: NetProtocol.Ready) -> bool:
+	if state != State.STARTING or _peer_ready:
+		return false
+	_peer_ready = true
+	_peer_ready_digest = m.digest
+	_check_ready()
+	return true
+
+
+func _on_input(m: NetProtocol.InputFrames) -> bool:
+	if state != State.HANDSHAKE and state != State.STARTING and state != State.RUNNING:
+		return false
+	if state == State.HANDSHAKE:
+		if not m.words.is_empty():
+			return false
+		_on_ping(m)
+		return true
+	# Frames beyond the window, acknowledgements or a pace beyond what was sent: not a peer of ours.
+	var end_frame := m.first + m.words.size()
+	if end_frame > _remote_contiguous + INPUT_WINDOW or m.ack >= _local_words.size() \
+			or m.next_frame > _local_words.size():
+		return false
+	for i in m.words.size():
+		var f := m.first + i
+		if f < _remote_contiguous:
+			continue
+		if f >= _remote_known.size():
+			_remote_words.resize(f + 1)
+			_remote_known.resize(f + 1)
+		if _remote_known[f]:
+			if _remote_words[f] != m.words[i]:
+				return false                # a frame's word never changes
+			continue
+		_remote_words[f] = m.words[i]
+		_remote_known[f] = 1
+	while _remote_contiguous < _remote_known.size() and _remote_known[_remote_contiguous]:
+		_remote_contiguous += 1
+	_peer_ack = maxi(_peer_ack, m.ack)
+	_peer_next = maxi(_peer_next, m.next_frame)
+	_on_ping(m)
+	if m.checkpoint_frame >= 0:
+		_peer_checkpoint(m.checkpoint_frame, m.checkpoint_digest)
+	return true
+
+
+## A round trip from the echo of one of this side's pings (the other side adds how long it held
+## it), and the other side's ping to echo.
+func _on_ping(m: NetProtocol.InputFrames) -> void:
+	if m.ping_ms != 0:
+		_peer_ping = m.ping_ms
+		_peer_ping_at = _now
+	if m.echo_ms == 0 or not _newer(m.echo_ms, _last_echo):
+		return
+	_last_echo = m.echo_ms
+	var rtt := (_ping_clock() - m.echo_ms) & NetProtocol.U32_MASK
+	if rtt > MAX_RTT_MS:
+		return
+	if state == State.RUNNING:
+		_rtt += (rtt - _rtt) / 8.0
+		rtt_ms = roundi(_rtt)
+	elif _rtt_samples.size() < PING_SAMPLES * 4:
+		_rtt_samples.append(rtt)
+
+
+func _on_bye(m: NetProtocol.Bye) -> void:
+	var reason := EndReason.PROTOCOL
+	if m.reason > EndReason.NONE and m.reason <= EndReason.FAILED:
+		reason = m.reason as EndReason
+	ended_by_peer = true
+	_finish(reason, "ended by the other side")
+
+
+func _peer_checkpoint(f: int, digest: int) -> void:
+	if _local_checkpoints.has(f):
+		_compare_checkpoint(f, digest)
+	elif f > _latest_checkpoint and not _peer_checkpoints.has(f):
+		_peer_checkpoints[f] = digest
+
+
+func _compare_checkpoint(f: int, digest: int) -> void:
+	if _local_checkpoints[f] != digest:
+		end(EndReason.DESYNC, "frame %d" % f)
+
+
+## The round trip and jitter of the handshake's samples.
+func _measure_rtt() -> void:
+	if _rtt_samples.is_empty():
+		return
+	var total := 0
+	var low := _rtt_samples[0]
+	var high := low
+	for rtt: int in _rtt_samples:
+		total += rtt
+		low = mini(low, rtt)
+		high = maxi(high, rtt)
+	_rtt = float(total) / _rtt_samples.size()
+	rtt_ms = roundi(_rtt)
+	jitter_ms = (high - low + 1) / 2
+
+
+## This side's frame advantage: its frame against the other side's, projected half a round trip
+## on from its latest report.
+func _sample_advantage() -> void:
+	if _peer_next < 0:
+		return
+	_advantage_sum += frame - (_peer_next + _rtt * 0.5 / FRAME_MS)
+	_advantage_count += 1
+
+
+func _send_input_after(interval_ms: int) -> void:
+	if _last_input_ms < 0 or _now - _last_input_ms >= interval_ms:
+		_send_input()
+
+
+func _send_input() -> void:
+	var m := NetProtocol.InputFrames.new()
+	m.ack = _remote_contiguous - 1
+	m.first = _peer_ack + 1
+	m.words = _local_words.slice(m.first, mini(_local_words.size(), m.first + NetProtocol.MAX_INPUT_FRAMES))
+	m.next_frame = frame
+	m.ping_ms = _ping_clock()
+	if _peer_ping != 0:
+		m.echo_ms = (_peer_ping + _now - _peer_ping_at) & NetProtocol.U32_MASK
+	m.checkpoint_frame = _latest_checkpoint
+	m.checkpoint_digest = _latest_digest
+	_transport.send_unreliable(NetProtocol.encode(m))
+	_last_input_ms = _now
+
+
+## The ping clock: milliseconds since `begin` plus one, as u32 (0 means no ping).
+func _ping_clock() -> int:
+	var t := (_now - _began_ms + 1) & NetProtocol.U32_MASK
+	return t if t != 0 else 1
+
+
+## Whether u32 clock value `a` is later than `b` (with wrapping).
+static func _newer(a: int, b: int) -> bool:
+	var d := (a - b) & NetProtocol.U32_MASK
+	return d != 0 and d < 0x80000000
+
+
+## Both players' words of frame `f` (bit 16 Escape).
+func _pair(f: int) -> PackedInt32Array:
+	var mine := _local_words[f]
+	var theirs := _remote_words[f]
+	return PackedInt32Array([mine, theirs] if local_player == 0 else [theirs, mine])
+
+
+func _common_language(english: bool) -> bool:
+	if peer_hello == null:
+		return false
+	var mine := hello.en_digest if english else hello.ja_digest
+	var theirs := peer_hello.en_digest if english else peer_hello.ja_digest
+	return mine == theirs and mine.count(0) != mine.size()
