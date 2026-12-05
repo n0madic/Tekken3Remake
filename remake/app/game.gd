@@ -34,6 +34,8 @@ extends GameShell
 ## `--host`, `--join`, `--net-delay` and `--net-log` are the autoload Net's. `--net-replay=<log>`
 ## plays a session's log (NetLog) offline, as that session's flow, and compares its state digests
 ## with the log's checkpoints (the first difference is logged; a desync on one machine), then quits.
+## `--bench-net[=frames]` runs netplay's self-test (NetBench) for that many fight steps, logs the
+## step times and quits.
 
 const M0_SCENE := "res://app/m0_viewer.tscn"
 const FIGHT_SCENE := "res://app/fight.tscn"
@@ -114,6 +116,7 @@ var _net_waiting := false                  ## "Waiting for opponent…" shows
 var _message_until := -1                   ## when the message line hides (Time.get_ticks_msec(), −1: never)
 var _net_replay: NetLog                    ## `--net-replay`: the session log played
 var _net_replay_checkpoints: Dictionary[int, int] = {}   ## its checkpoints: frame → digest
+var _bench_frames := 0                     ## `--bench-net`: the self-test's steps (0: not asked)
 
 
 func _ready() -> void:
@@ -134,6 +137,9 @@ func _ready() -> void:
 		get_tree().change_scene_to_file.call_deferred(scene)
 		return
 	_parse_arguments(args)
+	if _bench_frames > 0:
+		_run_bench()
+		return
 	if Net.in_session():
 		net_start = Net.session.start_message
 	elif _net_replay != null:
@@ -374,6 +380,10 @@ func _parse_arguments(args: PackedStringArray) -> void:
 			_load_pad_script(value)
 		elif arg.begins_with("--net-frames="):
 			_net_frames = value.to_int()
+		elif arg == "--bench-net":
+			_bench_frames = NetBench.FRAMES
+		elif arg.begins_with("--bench-net="):
+			_bench_frames = maxi(1, value.to_int())
 		elif arg.begins_with("--net-replay="):
 			_net_replay = NetLog.from_bytes(FileAccess.get_file_as_bytes(value))
 			if _net_replay == null:
@@ -395,6 +405,17 @@ func _enbu_assets() -> EnbuAssets:
 
 ## An offline game that leaves for a netplay session (Net loads the scene again): its progress, not
 ## all of it saved on the card, waits in Net for the game after the session.
+## `--bench-net`: the self-test, its numbers logged, then the game quits.
+func _run_bench() -> void:
+	set_physics_process(false)
+	set_process(false)
+	if Assets.is_available():
+		Log.info(NetBench.measure(_bench_frames, 0).summary())
+	else:
+		Log.warning("game: --bench-net needs the converted assets")
+	get_tree().quit()
+
+
 func _exit_tree() -> void:
 	if net_start == null and flow != null and Net.in_session():
 		Net.offline_progress = flow.progress.save_data()

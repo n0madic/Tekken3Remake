@@ -9,7 +9,8 @@ extends Node
 ## Each physics tick, before the game's (priority -90; the pads are read at -100), it polls the
 ## session: packets in, pings and keepalives out, timeouts. The game then calls `session.advance`
 ## with its word. The converted data's digest for HELLO (SimDataDigest) is computed once, in a
-## Thread, the first time a session is asked for; UPnP forwards the host's port, also in a Thread.
+## Thread, the first time a session is asked for, and the self-test (NetBench) times the
+## simulation in another meanwhile; UPnP forwards the host's port, also in a Thread.
 ##
 ## TODO: stage 2 (remake-plan.md#netplay): rollback in the fights (predicted remote input, state
 ## snapshots, re-simulation) and a WebRTC transport for the web builds.
@@ -42,8 +43,10 @@ var ended_by_peer := false
 ## The offline game's progress (GameProgress.save_data()) as it left for a session, unsaved changes
 ## included; the game takes it back after the session (`take_offline_progress`).
 var offline_progress := PackedByteArray()
+var bench: NetBench                        ## the self-test's result, once it is done (kept for the run)
 var _hello: NetProtocol.Hello
 var _digest_thread: Thread
+var _bench_thread: Thread
 var _queued := Callable()                  ## the host or join waiting for the data digest
 var _in_game := false                      ## the game scene was loaded again for the session
 var _returning := false                    ## the next game scene comes back from a session
@@ -153,9 +156,22 @@ func shutdown() -> void:
 	_in_game = false
 	cancel()
 	upnp.close(true)
+	_join_threads()
+
+
+## The application quits (also without `shutdown`, as the test runner does): the threads still
+## working end first.
+func _exit_tree() -> void:
+	_join_threads()
+
+
+func _join_threads() -> void:
 	if _digest_thread != null:
 		_digest_thread.wait_to_finish()
 		_digest_thread = null
+	if _bench_thread != null:
+		_bench_thread.wait_to_finish()
+		_bench_thread = null
 
 
 ## Whether this game scene comes back from a session (asked once, by the new scene).
@@ -239,7 +255,8 @@ func _physics_process(_delta: float) -> void:
 		changed.emit()
 
 
-## Runs `then` once this side's HELLO is known (its data digest computed in a Thread).
+## Runs `then` once this side's HELLO is known (its data digest computed in a Thread, the self-test
+## run in another).
 func _with_hello(then: Callable) -> void:
 	if _hello != null:
 		then.call()
@@ -249,10 +266,17 @@ func _with_hello(then: Callable) -> void:
 	if _digest_thread == null:
 		_digest_thread = Thread.new()
 		_digest_thread.start(SimDataDigest.compute.bind(AssetCatalog.ROOT))
+	if _bench_thread == null and bench == null:
+		_bench_thread = Thread.new()
+		_bench_thread.start(NetBench.measure.bind(0, NetBench.SELF_TEST_MS))
 
 
 func _poll_digest() -> void:
-	if _digest_thread == null or _digest_thread.is_alive():
+	if _bench_thread != null and not _bench_thread.is_alive():
+		bench = _bench_thread.wait_to_finish()
+		_bench_thread = null
+		Log.info(bench.summary())
+	if _digest_thread == null or _digest_thread.is_alive() or _bench_thread != null:
 		return
 	var digests: Dictionary = _digest_thread.wait_to_finish()
 	_digest_thread = null

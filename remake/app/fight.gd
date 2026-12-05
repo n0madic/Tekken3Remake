@@ -40,8 +40,7 @@ var _step_usec := 0.0
 var _start_now := false
 var autoplay := false
 var quit_after_match := false
-var _bot := RandomNumberGenerator.new()
-var _bot_pads := PackedInt32Array([0, 0])
+var _bot := BotPads.new(0)
 
 
 func _ready() -> void:
@@ -118,7 +117,7 @@ func _start_fight() -> void:
 	s.rounds = setup_screen.rounds - 1
 	s.round_time = setup_screen.round_time
 	s.seed = options.seed if options.seed >= 0 else Time.get_ticks_usec() & 0x7FFFFFFF
-	_bot.seed = s.seed
+	_bot = BotPads.new(s.seed)
 	Log.info("fight: characters %s, costumes %s, stage %d, seed %d" % [s.chars, s.costumes, s.stage, s.seed])
 	var rules := RuleSet.with_gameplay_fixes() if setup_screen.gameplay_fixes else RuleSet.original()
 	sim = FightSimulation.new(content, s, rules)
@@ -200,7 +199,7 @@ func _physics_process(_delta: float) -> void:
 ## tick (the screenshot frame).
 func _step() -> bool:
 	var started := Time.get_ticks_usec()
-	sim.step(_bot_input() if autoplay else PackedInt32Array([Pads.held[0], Pads.held[1]]))
+	sim.step(_bot.next() if autoplay else PackedInt32Array([Pads.held[0], Pads.held[1]]))
 	_step_usec = lerpf(_step_usec, Time.get_ticks_usec() - started, 0.05)
 	steps += 1
 	view.apply(sim)
@@ -224,17 +223,6 @@ func _step() -> bool:
 			Log.info("match over after %d steps, result %d" % [steps, sim.fight.match_result])
 			_quit()
 	return true
-
-
-## Random pads for `--autoplay`: a new direction and button set every few frames, never Start
-## or Select (they would pause or leave).
-func _bot_input() -> PackedInt32Array:
-	for p in 2:
-		if _bot.randi() % 6 == 0:
-			var directions := PackedInt32Array([0, PadState.LEFT, PadState.RIGHT, PadState.UP, PadState.DOWN])
-			var buttons := PackedInt32Array([0, PadState.SQUARE, PadState.TRIANGLE, PadState.CROSS, PadState.CIRCLE])
-			_bot_pads[p] = directions[_bot.randi() % directions.size()] | buttons[_bot.randi() % buttons.size()]
-	return _bot_pads
 
 
 func _rumble() -> void:
