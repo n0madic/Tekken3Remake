@@ -20,6 +20,8 @@ class TestSide:
 	var digest := 0                        ## a stand-in StateDigest over the delivered pads
 	var corrupt_at := -1                   ## frame whose digest this side gets wrong
 	var ready_digest := 1
+	var by_steps := false                  ## drives the session by advance's steps, not `advance`
+	var records_wrong := 0                 ## ticks where `records_local` disagreed with `recorded`
 
 	func frames() -> int:
 		return delivered.size() / 3
@@ -63,9 +65,12 @@ class TestNet:
 		var word := side.rng.randi() & NetProtocol.PAD_MASK
 		if side.rng.randf() < ESCAPE_CHANCE:
 			word |= NetProtocol.ESCAPE_BIT
-		if not side.recorded.has(s.frame + s.delay):
+		var records := not side.recorded.has(s.frame + s.delay)
+		if records:
 			side.recorded[s.frame + s.delay] = word
-		var pads := s.advance(word)
+		if s.records_local() != records:
+			side.records_wrong += 1
+		var pads := _by_steps(s, word) if side.by_steps else s.advance(word)
 		if pads.is_empty():
 			side.stalls += 1
 			return
@@ -73,6 +78,17 @@ class TestNet:
 		side.digest = hash([side.digest, pads])
 		if s.frame % NetSession.CHECKPOINT_INTERVAL == 0:
 			s.checkpoint(s.frame, side.digest ^ (1 if s.frame == side.corrupt_at else 0))
+
+	## `advance` taken apart: the steps a rollback session calls one by one.
+	static func _by_steps(s: NetSession, word: int) -> PackedInt32Array:
+		s.add_local(word)
+		s.exchange()
+		if not s.can_step(s.frame):
+			s.stall()
+			return PackedInt32Array()
+		var pads := s.pads(s.frame)
+		s.set_frame(s.frame + 1)
+		return pads
 
 	func run(count: int, step_ms := 0) -> void:
 		for i in count:
@@ -303,6 +319,26 @@ func test_stall_while_the_peer_is_silent() -> void:
 	net.run(120)
 	expect(not host.waiting(), "running again")
 	expect(net.host.frames() > stalled_at + 60, "frames delivered after the stall")
+	_expect_lockstep(net)
+
+
+## `advance` is its steps: a side driven by add_local, exchange, can_step, pads and set_frame plays
+## the same lockstep over a bad network, and stalls and resumes the same way.
+func test_lockstep_by_steps() -> void:
+	var net := _running(_bad_link(23))
+	net.client.by_steps = true
+	net.run(300)
+	net.host.active = false
+	net.run(60)
+	var client := net.client.session
+	expect(client.waiting(), "the client waits for the silent host")
+	expect(not client.can_step(client.frame) and client.confirmed() == client.frame, "at the last frame both words are here for")
+	net.host.active = true
+	net.run(300)
+	expect(not client.waiting(), "running again")
+	expect(net.client.frames() > 400, "frames after the stall: %d" % net.client.frames())
+	for side: TestSide in net.sides():
+		expect_equal(side.records_wrong, 0, "records_local says which tick records")
 	_expect_lockstep(net)
 
 

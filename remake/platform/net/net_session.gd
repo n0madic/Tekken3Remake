@@ -170,26 +170,73 @@ func ready(start_digest: int) -> void:
 ## The pads of frame `frame` as [player 1 pad, player 2 pad, Escape mask (bit 0 player 1, bit 1
 ## player 2)], then `frame` moves on; empty while the other side's word is missing (a stall) or
 ## outside RUNNING. `local_word` is this tick's pad word (bit 16 Escape); it becomes frame
-## `frame + delay` the first time that frame is asked for, and is ignored while stalled.
+## `frame + delay` the first time that frame is asked for, and is ignored while stalled. Lockstep
+## made of the steps below: `add_local`, `exchange`, `can_step`, `pads` and `set_frame`.
 func advance(local_word: int) -> PackedInt32Array:
 	if state != State.RUNNING:
 		return PackedInt32Array()
-	if _local_words.size() == frame + delay:
+	add_local(local_word)
+	exchange()
+	if not can_step(frame):
+		stall()
+		return PackedInt32Array()
+	var result := pads(frame)
+	set_frame(frame + 1)
+	return result
+
+
+## Whether this tick's word is still to be recorded: the tick that first asks for frame `frame`
+## records frame `frame + delay`, and no other tick does.
+func records_local() -> bool:
+	return state == State.RUNNING and _local_words.size() == frame + delay
+
+
+## Records `local_word` (bit 16 Escape) as frame `frame + delay` when `records_local`; else nothing.
+func add_local(local_word: int) -> void:
+	if records_local():
 		_local_words.append(local_word & NetProtocol.WORD_MASK)
+
+
+## Sends this tick's INPUT (every local frame the other side has not acknowledged, and `frame`) and
+## samples the frame advantage. Once per running tick, after `add_local`.
+func exchange() -> void:
+	if state != State.RUNNING:
+		return
 	_send_input()
 	_sample_advantage()
-	if frame >= _remote_contiguous:
-		if _stall_since < 0:
-			_stall_since = _now
-		return PackedInt32Array()
-	var words := _pair(frame)
-	frame += 1
-	_stall_since = -1
+
+
+## The frames with both sides' words: 0 up to this.
+func confirmed() -> int:
+	return _remote_contiguous
+
+
+## Whether frame `f` can be stepped now.
+func can_step(f: int) -> bool:
+	return f < confirmed()
+
+
+## The pads of frame `f` (< `confirmed()`), as `advance` gives them.
+func pads(f: int) -> PackedInt32Array:
+	var words := _pair(f)
 	var escape := 0
 	for player in 2:
 		if words[player] & NetProtocol.ESCAPE_BIT:
 			escape |= 1 << player
 	return PackedInt32Array([words[0] & NetProtocol.PAD_MASK, words[1] & NetProtocol.PAD_MASK, escape])
+
+
+## This tick could not step for want of the other side's words: the stall's clock starts.
+func stall() -> void:
+	if _stall_since < 0:
+		_stall_since = _now
+
+
+## The next frame to step is `f`: a later one ends the stall.
+func set_frame(f: int) -> void:
+	if f > frame:
+		_stall_since = -1
+	frame = f
 
 
 ## This side's StateDigest after frame `frame_number` (every CHECKPOINT_INTERVAL frames). A

@@ -52,6 +52,15 @@ const NO_QUIT_FEATURES := ["web", "ios"]
 const OVERLAY_NAMES := {0: "arcade", 1: "practice", 4: "select", 5: "title", 6: "ranking", 8: "ending", 9: "result"}
 const END_MESSAGE_MS := 6000               ## how long the reason a netplay session ended shows
 
+
+## What one step of the flow leaves to its presentation (_sim_step → _present).
+class StepOutcome:
+	var waiting := false                   ## a blocking movie held the flow before the step
+	var handled := 0                       ## the events already handled while it waited
+	var save := false                      ## the progress goes to the memory card
+	var replayed_movie := false            ## a trace replay's blocking movie finished at once
+
+
 var flow: GameFlow
 var content: FightContent
 var effect_data: EffectData
@@ -110,7 +119,6 @@ var _fading_views: Array[ScreenCanvas] = []   ## the screens with a fade of thei
 var _pause_owed := false                   ## the window lost focus in a fight: its pause opens as soon as one can
 var net_start: NetProtocol.Start           ## the netplay session this scene plays (null offline)
 var _net_frames := -1                      ## `--net-frames`: session frames before this side quits
-var _net_sampled := -1                     ## the session frame whose word the last tick recorded
 var _net_escape := false                   ## an Escape on an open pause menu not yet in a recorded word
 var _net_waiting := false                  ## "Waiting for opponent…" shows
 var _message_until := -1                   ## when the message line hides (Time.get_ticks_msec(), −1: never)
@@ -634,6 +642,13 @@ func _pads() -> PackedInt32Array:
 ## One step of the game and everything that shows it. `local`: the pads are this machine's, and the
 ## skip buttons, a tap and the focus pause go into them (a session's are in the words already).
 func _step(pads: PackedInt32Array, local := true) -> void:
+	var outcome := _sim_step(pads, local)
+	if outcome != null:
+		_present(outcome)
+
+
+## The flow's step itself with this machine's edits of the pads (`local`); null when it quit.
+func _sim_step(pads: PackedInt32Array, local: bool) -> StepOutcome:
 	# A trace replay keeps its pads.
 	if _replay == null and local:
 		pads = SkipButtons.apply(pads, flow, movie.playing)
@@ -647,8 +662,9 @@ func _step(pads: PackedInt32Array, local := true) -> void:
 		_tap = false
 	if local:
 		_apply_focus_pause(pads)
-	var waiting := flow.movie_blocking
-	var handled := flow.sim.events.items.size() if waiting else 0
+	var outcome := StepOutcome.new()
+	outcome.waiting = flow.movie_blocking
+	outcome.handled = flow.sim.events.items.size() if outcome.waiting else 0
 	if not dev_screen.is_empty() and flow.state in [GameFlow.State.TITLE, GameFlow.State.MENU]:
 		_open_dev_screen()
 	var started := Time.get_ticks_usec()
@@ -657,27 +673,33 @@ func _step(pads: PackedInt32Array, local := true) -> void:
 	_stepped = true
 	if flow.quit_requested:
 		_quit()
-		return
+		return null
 	# The harness's movies end on their first frame: the frame that started a blocking one finishes
 	# now, and its outputs after the movie are handled with the others.
-	var replayed_movie := flow.movie_started >= 0 and _replay != null
-	if replayed_movie:
+	outcome.replayed_movie = flow.movie_started >= 0 and _replay != null
+	if outcome.replayed_movie:
 		while flow.movie_blocking:
 			flow.movie_result = 1
 			flow.step(pads)
 		flow.movie_result = 1
 	# Leaving OPTIONS saves the options (ProgressCard): the game would keep them until its next
 	# auto save.
-	var save := flow.save_requested or (in_options and flow.state != GameFlow.State.OPTIONS
+	outcome.save = flow.save_requested or (in_options and flow.state != GameFlow.State.OPTIONS
 		and card.saves_options(flow.progress))
 	_step_usec = lerpf(_step_usec, Time.get_ticks_usec() - started, 0.05)
+	return outcome
+
+
+## Everything that shows the step just taken: the fight's view, sound, rumble, the memory card,
+## movies, the overlays and the views.
+func _present(outcome: StepOutcome) -> void:
 	# A new fight: its view is built by _show, and the last fight's rumble stops before this step's
 	# own starts.
 	if flow.sim.loads != _fight_loads:
 		_fight_loads = flow.sim.loads
 		_fight_view_due = true
 		vibration.clear()
-	if waiting and flow.movie_blocking:
+	if outcome.waiting and flow.movie_blocking:
 		if movie.playing and SkipButtons.skips_blocking_movie(flow):
 			# The movie ends; the next step finishes the frame that started it.
 			movie.stop()
@@ -685,14 +707,14 @@ func _step(pads: PackedInt32Array, local := true) -> void:
 	audio.soundtrack = flow.progress.bgm
 	audio.fight_round = flow.fight.rounds_played if flow.fight != null else 0
 	audio.set_mono(flow.progress.speaker == GameProgress.SPEAKER_MONO)
-	audio.handle(flow.sim.events, handled)
-	for i in range(handled, flow.sim.events.items.size()):
+	audio.handle(flow.sim.events, outcome.handled)
+	for i in range(outcome.handled, flow.sim.events.items.size()):
 		var e := flow.sim.events.items[i]
 		if e.kind == SimEvents.Kind.VIBRATE:
 			vibration.vibrate(e.a, e.b)
-	if save and card.write(flow.progress.save_data()) != SaveStore.CARD_DONE:
+	if outcome.save and card.write(flow.progress.save_data()) != SaveStore.CARD_DONE:
 		flow.save_failed()
-	if flow.movie_started >= 0 and not replayed_movie:
+	if flow.movie_started >= 0 and not outcome.replayed_movie:
 		_start_movie(flow.movie_started, flow.movie_blocking)
 	if movie.playing and not flow.movie_blocking and not (flow.state == GameFlow.State.TITLE and flow.sub == 2):
 		movie.stop()
@@ -709,9 +731,7 @@ func _net_tick() -> void:
 	if s == null:
 		return                              # ended: Net loads the offline game
 	if s.state == NetSession.State.RUNNING and not s.should_skip_tick():
-		var records := s.frame != _net_sampled
-		_net_sampled = s.frame
-		var pads := s.advance(_net_word(s.local_player, records))
+		var pads := s.advance(_net_word(s.local_player, s.records_local()))
 		if not pads.is_empty():
 			if pads[2] != 0 and flow.pause_menu_open():
 				flow.escape_pressed = true
