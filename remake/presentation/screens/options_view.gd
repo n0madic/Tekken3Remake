@@ -33,6 +33,22 @@ const PAD_PICTURES_X := 0x98
 const PAD_PICTURES_Y := 0x19C
 const PAD_PICTURE_SIZE := Vector2i(0xC, 0x14)
 const PAD_PICTURE_TPAGE := 0x1F
+## KEY CONFIGURATION's button boxes (FUN_800DEA48, FUN_800DE838).
+const KEY_BOX_SIZE := Vector2i(0x40, 0x16)
+const KEY_LINE := 0x12               ## a list line
+const KEY_LIST_HEIGHT := 0xD8        ## the open box's extra height: twelve more lines
+const KEY_NAME_ADVANCE := 9          ## FUN_800DE838 centres a name at nine pixels a character
+const KEY_LINE_ENDS := 0x800B9B84    ## title.ovl: per pad (analog, then the others) each button's u16 x, y
+const KEY_LINE_ENDS_DIGITAL := 0x20
+const PAD_ANALOG := 9
+const KEY_OPENING_LAYER := 4         ## the ordering table entry of an opening or open box (its cursor's: + 1)
+const KEY_CLOSING_LAYER := 3
+## ▲ STEP and ▼ STEP's arrows: u on texture page 0xB (title.ovl's archive member 8), drawn through
+## the font colour's CLUT (0x7E10 | colour).
+const KEY_ARROWS := {10: 0x80, 11: 0x8A}
+const KEY_ARROW_SIZE := Vector2i(0xA, 0x10)
+const KEY_ARROW_CLUT := 0x7E10
+const KEY_ARROW_TPAGE := 0xB
 
 var picture_texture: Texture2D
 var pads: Array[Texture2D] = []
@@ -242,27 +258,108 @@ func _card_prompts(prompts: Array[int]) -> void:
 		sprt(PAD_PICTURES_X + dx, PAD_PICTURES_Y, PAD_PICTURE_SIZE.x, PAD_PICTURE_SIZE.y, uv_clut, PAD_PICTURE_TPAGE)
 
 
-## FUN_800DF630: both players' pad pictures, button actions, VIBRATION, DEFAULT and EXIT.
+## FUN_800DF630: both players' pad pictures, button boxes, VIBRATION, DEFAULT and EXIT.
 func _keys() -> void:
 	text("KEY CONFIGURATION", 1, _title_colour(), 0x4A, 0x28)
 	for rec in options.keys:
 		var x := rec.x + 0x14
 		var y := rec.y
 		image(pads[0], x, y + 0x88)
-		for i in 8:
-			var row := rec.rows[i]
-			var action := flow.progress.button_action(rec.player, row.button)
-			var open := row.open / 8.0
-			var at := Vector2(rec.x + lerpf(row.layout[0], row.layout[2], open), rec.y + lerpf(row.layout[1], row.layout[3], open))
-			var selected := rec.selected == 0 and row.state != 0
-			fill(at.x, at.y, 0x40, 0x16, psx(row.colour))
-			fill(at.x + 1, at.y + 2, 0x3E, 0x12, Color.BLACK)
-			text(flow.data.key_names[action], 0, 5 if selected else 6, at.x + 4, at.y + 3)
+		for row in key_box_order(rec.rows):
+			_key_box(rec, row)
 		_item("SETTING", rec.selected == 0, x, y + 0x154)
 		var vib := flow.progress.u8(0x1C + rec.player)
 		_item("VIBRATION    " + ("YES" if vib != 0 else " NO"), rec.selected == 1, x, y + 0x16E)
 		_item("DEFAULT", rec.selected == 2, x, y + 0x188)
 		_item("EXIT", rec.selected == 3, x, y + 0x1A2)
+
+
+## The ordering table entry a button's box is drawn in: its own layer when closed, 3 while it
+## closes, 4 while it opens or is open (FUN_800DEA48).
+static func key_box_layer(row: OptionsScreen.KeyRow) -> int:
+	match row.state:
+		0:
+			return row.layer
+		1, 2:
+			return KEY_OPENING_LAYER
+	return KEY_CLOSING_LAYER
+
+
+## The boxes back to front, as the game's ordering table draws them: entry by entry, and in an
+## entry the box filed last first (the rows are filed in order).
+static func key_box_order(rows: Array[OptionsScreen.KeyRow]) -> Array[OptionsScreen.KeyRow]:
+	var n := rows.size()
+	var key := func(row: OptionsScreen.KeyRow) -> int: return key_box_layer(row) * n + n - 1 - rows.find(row)
+	var order: Array[OptionsScreen.KeyRow] = []
+	order.assign(rows)
+	order.sort_custom(func(a: OptionsScreen.KeyRow, b: OptionsScreen.KeyRow) -> bool: return (key.call(a) as int) < (key.call(b) as int))
+	return order
+
+
+## The actions a box lists: all of them while it opens or is open, else the button's own.
+static func key_box_actions(state: int, current: int) -> Array[int]:
+	var actions: Array[int] = []
+	if state == 1 or state == 2:
+		actions.assign(range(OptionsScreen.KEY_ACTIONS))
+	else:
+		actions.append(current)
+	return actions
+
+
+## FUN_800DE838's colour of an action: 5 for the button's own on an open list, 10 for one another
+## button has (`used`: a bit per action), else 6.
+static func key_action_colour(action: int, selected: bool, used: int) -> int:
+	if selected:
+		return 5
+	return 10 if (used >> action) & 1 else 6
+
+
+## `a` moved k/8 of the way to `b`, truncated towards `a` (FUN_800DEA48's box movement).
+static func lerp8(a: int, b: int, k: int) -> int:
+	return a + (((b - a) * k) >> 3) if a < b else a - (((a - b) * k) >> 3)
+
+
+## FUN_800DEA48: a button's box, moving over 8 frames between its place and the list's: the
+## button's action, or while the box opens and is open the whole list, the button's own action on
+## the pulsing bar; and the leader line from the box to the button on the pad picture.
+func _key_box(rec: OptionsScreen.KeyRecord, row: OptionsScreen.KeyRow) -> void:
+	var k := row.open
+	var l := row.layout
+	var current := flow.progress.button_action(rec.player, row.button)
+	var x := rec.x + lerp8(l[0], l[2], k)
+	var top := rec.y + lerp8(l[1], l[3], k)
+	var height := (KEY_LIST_HEIGHT * k) >> 3
+	var colour := psx(row.colour)
+	var from := Vector2(x + lerp8(l[4], l[6], k), top + lerp8(l[5], l[7], k))
+	var end := KEY_LINE_ENDS + (0 if rec.pad_kind == PAD_ANALOG else KEY_LINE_ENDS_DIGITAL) + 4 * row.button
+	var tip := Vector2(rec.x + ram.u16(end), rec.y + ram.u16(end + 2))
+	flat_triangle(from, from + Vector2(5, 0), tip, colour)
+	line(from.x + 2, from.y, tip.x, tip.y, colour)
+	fill(x, top, KEY_BOX_SIZE.x, KEY_BOX_SIZE.y + height, colour)
+	fill(x + 1, top + 2, KEY_BOX_SIZE.x - 2, KEY_BOX_SIZE.y - 4 + height, Color.BLACK)
+	var actions := key_box_actions(row.state, current)
+	var listed := actions.size() > 1
+	actions.reverse()                # filed in order, drawn last first
+	if listed:
+		actions.erase(current)
+		actions.append(current)      # the cursor's action is one entry nearer
+	for action in actions:
+		var line_y := rec.y + lerp8(l[1], l[3] + KEY_LINE * action, k)
+		var selected := listed and action == current
+		_key_action(x, line_y, action, selected, rec.used if listed else 0)
+
+
+## FUN_800DE838: an action centred in its box, the STEPs with their arrow; the cursor's on a
+## pulsing bar.
+func _key_action(x: float, y: float, action: int, selected: bool, used: int) -> void:
+	var colour := key_action_colour(action, selected, used)
+	if selected:
+		fill(x + 1, y + 2, KEY_BOX_SIZE.x - 2, KEY_BOX_SIZE.y - 4, psx(scale_colour(BAR, (triangle(frame_count << 4) >> 1) + 0x80)))
+	var name := flow.data.key_names[action]
+	text(name, 0, colour, x + 0x20 - ((name.length() * KEY_NAME_ADVANCE) >> 1), y + 3)
+	if KEY_ARROWS.has(action):
+		var u: int = KEY_ARROWS[action]
+		sprt(x + 8, y + 3, KEY_ARROW_SIZE.x, KEY_ARROW_SIZE.y, u | (KEY_ARROW_CLUT | colour) << 16, KEY_ARROW_TPAGE)
 
 
 func _item(label: String, selected: bool, x: float, y: float) -> void:

@@ -137,7 +137,11 @@ func line(x0: float, y0: float, x1: float, y1: float, c: Color, clip := Rect2())
 			return
 		b = a + d * t1
 		a = a + d * t0
-	# A pixel-wide rectangle along the line (the lines here are horizontal or vertical).
+	if a.x != b.x and a.y != b.y:
+		# A slanted line: one screen pixel wide, through the pixels' centres.
+		target.draw_line(pt(a.x + 0.5, a.y + 0.5), pt(b.x + 0.5, b.y + 0.5), c, pt(1, 0).x - pt(0, 0).x)
+		return
+	# A horizontal or vertical line: a pixel-wide rectangle along it.
 	var lo := Vector2(minf(a.x, b.x), minf(a.y, b.y))
 	var hi := Vector2(maxf(a.x, b.x), maxf(a.y, b.y))
 	target.draw_rect(r(lo.x, lo.y, hi.x - lo.x + 1, hi.y - lo.y + 1), c)
@@ -164,6 +168,12 @@ func textured(tex: Texture2D, x: float, y: float, w: float, h: float, c0: Color,
 ## A PSX texture colour as a modulation (0x80 is 1.0).
 static func modulation(c: Color) -> Color:
 	return Color(c.r * 2.0, c.g * 2.0, c.b * 2.0, 1.0)
+
+
+## POLY_F3: a triangle in one colour.
+func flat_triangle(p0: Vector2, p1: Vector2, p2: Vector2, c: Color) -> void:
+	target.draw_primitive(PackedVector2Array([pt(p0.x, p0.y), pt(p1.x, p1.y), pt(p2.x, p2.y)]),
+		PackedColorArray([c, c, c]), PackedVector2Array())
 
 
 ## POLY_G4 with its corners anywhere (top-left, top-right, bottom-left, bottom-right), drawn as
