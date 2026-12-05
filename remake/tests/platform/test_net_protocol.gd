@@ -15,6 +15,7 @@ static func _hello() -> NetProtocol.Hello:
 	m.source = "jp_rev1"
 	m.sim_digest = _digest(1)
 	m.ja_digest = _digest(2)
+	m.prediction = 5
 	return m
 
 
@@ -24,6 +25,7 @@ static func _start() -> NetProtocol.Start:
 	m.delay = 3
 	m.english = true
 	m.rules = 0x1235
+	m.rollback = true
 	for i in m.progress.size():
 		m.progress[i] = (i * 13) & 0xFF
 	return m
@@ -61,6 +63,7 @@ func test_hello_round_trip() -> void:
 	expect_equal(back.sim_digest, _digest(1))
 	expect_equal(back.ja_digest, _digest(2))
 	expect_equal(back.en_digest, PackedByteArray(NetProtocol.Hello.new().en_digest), "absent digest stays zeros")
+	expect_equal(back.prediction, 5)
 	var empty := NetProtocol.Hello.new()
 	expect(_round_trip(empty) != null, "an empty source")
 
@@ -75,6 +78,7 @@ func test_start_round_trip() -> void:
 	expect_equal(back.english, true)
 	expect_equal(back.rules, 0x1235)
 	expect_equal(back.progress, m.progress)
+	expect_equal(back.rollback, true)
 	expect_equal(NetProtocol.PROGRESS_SIZE, 504, "GameProgress.save_data() is 504 bytes")
 
 
@@ -171,16 +175,25 @@ func test_field_ranges_rejected() -> void:
 	var english := start.duplicate()
 	english[NetProtocol.HEADER_SIZE + 5] = 2
 	expect(NetProtocol.decode(english) == null, "a language flag of 2")
+	var rollback := start.duplicate()
+	rollback[rollback.size() - 1] = 2
+	expect(NetProtocol.decode(rollback) == null, "a rollback flag of 2")
 	var hello := NetProtocol.encode(_hello())
 	var long_source := hello.duplicate()
 	long_source[NetProtocol.HEADER_SIZE] = NetProtocol.SOURCE_MAX + 1
 	expect(NetProtocol.decode(long_source) == null, "a source length over 16")
+	var prediction := hello.duplicate()
+	prediction[prediction.size() - 1] = NetProtocol.MAX_PREDICTION + 1
+	expect(NetProtocol.decode(prediction) == null, "a prediction over MAX_PREDICTION")
 	var unprintable := hello.duplicate()
 	unprintable[NetProtocol.HEADER_SIZE + 1] = 0xC3
 	expect(NetProtocol.decode(unprintable) == null, "a source byte outside printable ASCII")
 	var m := _hello()
 	m.source = "a_source_over_16_characters"
 	expect(NetProtocol.encode(m).is_empty(), "a long source does not encode")
+	var deep := _hello()
+	deep.prediction = NetProtocol.MAX_PREDICTION + 1
+	expect(NetProtocol.encode(deep).is_empty(), "a prediction over MAX_PREDICTION does not encode")
 	var short_digest := _hello()
 	short_digest.sim_digest = PackedByteArray([1, 2, 3])
 	expect(NetProtocol.encode(short_digest).is_empty(), "a digest of the wrong size does not encode")

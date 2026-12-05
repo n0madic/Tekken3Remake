@@ -6,7 +6,7 @@ extends RefCounted
 ## in the order below.
 
 const MAGIC := 0x4C4E3354                  ## "T3NL" read as a little-endian u32
-const VERSION := 1
+const VERSION := 2
 
 var protocol := NetProtocol.VERSION
 var source := ""
@@ -17,6 +17,7 @@ var english := false
 var progress := PackedByteArray()
 var local_player := 0
 var delay := 1
+var rollback := false                      ## the session predicted (the words are the real ones all the same)
 ## Per simulated frame: player 1's word, player 2's word (bits 0–15 pad, bit 16 Escape).
 var pads := PackedInt32Array()
 ## Per checkpoint of this side: frame, digest.
@@ -43,6 +44,7 @@ func to_bytes() -> PackedByteArray:
 	_put_bytes(b, progress)
 	b.put_u8(local_player)
 	b.put_u8(delay)
+	b.put_u8(1 if rollback else 0)
 	b.put_u32(frames())
 	for i in frames() * 2:
 		b.put_u32(pads[i])
@@ -73,11 +75,12 @@ static func from_bytes(bytes: PackedByteArray) -> NetLog:
 	result.rules = b.get_u32()
 	result.english = b.get_u8() == 1
 	var progress: Variant = _get_bytes(b)
-	if progress == null or b.get_available_bytes() < 6:
+	if progress == null or b.get_available_bytes() < 7:
 		return null
 	result.progress = progress as PackedByteArray
 	result.local_player = b.get_u8()
 	result.delay = b.get_u8()
+	result.rollback = b.get_u8() == 1
 	var frame_count := b.get_u32()
 	if b.get_available_bytes() < frame_count * 8 + 4:
 		return null

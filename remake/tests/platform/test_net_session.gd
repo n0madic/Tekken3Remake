@@ -1,6 +1,6 @@
 extends TestSuite
 ## Netplay sessions: two NetSessions over a seeded in-memory link (LoopbackTransport), from the
-## handshake through lockstep to their end.
+## handshake through lockstep or rollback to their end.
 
 const LOG_PATH := "user://test_net_session_log.bin"
 const ESCAPE_CHANCE := 0.02
@@ -22,6 +22,12 @@ class TestSide:
 	var ready_digest := 1
 	var by_steps := false                  ## drives the session by advance's steps, not `advance`
 	var records_wrong := 0                 ## ticks where `records_local` disagreed with `recorded`
+	# Rollback: `delivered` is the confirmed stream, `live` the live flow's.
+	var live: Dictionary[int, PackedInt32Array] = {}   ## frame → the pads the live flow last stepped it with
+	var live_limit := -1                   ## >= 0: no live frame from this one on
+	var rollbacks := 0
+	var deepest := 0                       ## the most live frames stepped again at once
+	var ahead := 0                         ## the most live frames past `confirmed()`
 
 	func frames() -> int:
 		return delivered.size() / 3
@@ -59,9 +65,11 @@ class TestNet:
 			return
 		if side.slow_every > 0 and ticks % side.slow_every == 0:
 			return
-		if s.should_skip_tick():
+		var skip := s.should_skip_tick()
+		if skip:
 			side.skips += 1
-			return
+			if not s.rollback:
+				return
 		var word := side.rng.randi() & NetProtocol.PAD_MASK
 		if side.rng.randf() < ESCAPE_CHANCE:
 			word |= NetProtocol.ESCAPE_BIT
@@ -70,14 +78,51 @@ class TestNet:
 			side.recorded[s.frame + s.delay] = word
 		if s.records_local() != records:
 			side.records_wrong += 1
+		if s.rollback:
+			_tick_rollback(side, s, word, skip)
+			return
 		var pads := _by_steps(s, word) if side.by_steps else s.advance(word)
 		if pads.is_empty():
 			side.stalls += 1
 			return
+		_deliver(side, s, pads)
+
+	## The next confirmed frame's pads, and its checkpoint.
+	static func _deliver(side: TestSide, s: NetSession, pads: PackedInt32Array) -> void:
 		side.delivered.append_array(pads)
 		side.digest = hash([side.digest, pads])
-		if s.frame % NetSession.CHECKPOINT_INTERVAL == 0:
-			s.checkpoint(s.frame, side.digest ^ (1 if s.frame == side.corrupt_at else 0))
+		var f := side.frames()
+		if f % NetSession.CHECKPOINT_INTERVAL == 0:
+			s.checkpoint(f, side.digest ^ (1 if f == side.corrupt_at else 0))
+
+	## A rollback side's tick, as NetRollback does it: the confirmed stream steps the frames with
+	## both words up to the live flow's; a misprediction makes the live flow the confirmed one (the
+	## copy) and steps it again up to where it was; then one new live frame if the window allows
+	## (not on a tick the pace leaves out).
+	static func _tick_rollback(side: TestSide, s: NetSession, word: int, skip: bool) -> void:
+		s.add_local(word)
+		s.exchange()
+		var mismatch := s.take_mismatch()
+		while side.frames() < mini(s.confirmed(), s.frame):
+			_deliver(side, s, s.pads(side.frames()))
+		s.set_stepped(side.frames())
+		if mismatch >= 0:
+			side.rollbacks += 1
+			side.deepest = maxi(side.deepest, s.frame - side.frames())
+			for f: int in side.live.keys():
+				if f < side.frames():
+					side.live.erase(f)
+			for f in range(side.frames(), s.frame):
+				side.live[f] = s.live_pads(f)
+		if skip or (side.live_limit >= 0 and s.frame >= side.live_limit):
+			return
+		if not s.can_step(s.frame):
+			s.stall()
+			side.stalls += 1
+			return
+		side.live[s.frame] = s.live_pads(s.frame)
+		s.set_frame(s.frame + 1)
+		side.ahead = maxi(side.ahead, s.frame - s.confirmed())
 
 	## `advance` taken apart: the steps a rollback session calls one by one.
 	static func _by_steps(s: NetSession, word: int) -> PackedInt32Array:
@@ -113,19 +158,21 @@ static func _digest(fill: int) -> PackedByteArray:
 	return d
 
 
-static func _hello(ja := 2, en := 3, source := "jp_rev1", sim := 1) -> NetProtocol.Hello:
+static func _hello(ja := 2, en := 3, source := "jp_rev1", sim := 1, prediction := 0) -> NetProtocol.Hello:
 	var m := NetProtocol.Hello.new()
 	m.source = source
 	m.sim_digest = _digest(sim)
 	m.ja_digest = _digest(ja)
 	m.en_digest = _digest(en)
+	m.prediction = prediction
 	return m
 
 
-static func _config(english := false) -> NetProtocol.Start:
+static func _config(english := false, rollback := false) -> NetProtocol.Start:
 	var m := NetProtocol.Start.new()
 	m.seed = 0x12345678
 	m.english = english
+	m.rollback = rollback
 	m.rules = 0x5A5
 	for i in m.progress.size():
 		m.progress[i] = (i * 31) & 0xFF
@@ -140,6 +187,13 @@ static func _bad_link(seed := 11) -> LoopbackTransport.Link:
 	link.loss = 0.2
 	link.duplicate = 0.1
 	link.reorder = 0.1
+	return link
+
+
+## 50 ms one way, steady: a round trip that asks for a few frames of delay.
+static func _slow_link() -> LoopbackTransport.Link:
+	var link := LoopbackTransport.Link.new()
+	link.latency_ms = 50
 	return link
 
 
@@ -165,6 +219,42 @@ func _running(link: LoopbackTransport.Link, forced_delay := 0) -> TestNet:
 	var net := _net(link, _hello(), _hello(), _config(), forced_delay)
 	expect(net.run_until(net.both.bind(NetSession.State.RUNNING)), "both sides run")
 	return net
+
+
+## A running session that asks for rollback, with these predictions in the sides' HELLO.
+func _rollback(link: LoopbackTransport.Link, host_prediction: int, client_prediction: int,
+		forced_delay := 0) -> TestNet:
+	var net := _net(link, _hello(2, 3, "jp_rev1", 1, host_prediction), _hello(2, 3, "jp_rev1", 1, client_prediction),
+		_config(false, true), forced_delay)
+	expect(net.run_until(net.both.bind(NetSession.State.RUNNING)), "both sides run")
+	return net
+
+
+## Stops both live flows at one frame and runs until the confirmed streams reach it; whether they did.
+func _settle(net: TestNet) -> bool:
+	var limit := maxi(net.host.session.frame, net.client.session.frame)
+	for side: TestSide in net.sides():
+		side.live_limit = limit
+	return net.run_until(func() -> bool: return net.host.frames() == limit and net.client.frames() == limit, 600)
+
+
+## Every live frame the confirmed stream has reached was stepped last with the real pads: no
+## misprediction went unnoticed.
+func _expect_live_corrected(side: TestSide) -> void:
+	for f: int in side.live.keys():
+		if f < side.frames() and side.live[f] != side.delivered.slice(f * 3, f * 3 + 3):
+			failures.append("player %d's live frame %d kept %s, the real pads are %s" % [side.session.local_player + 1,
+				f, side.live[f], side.delivered.slice(f * 3, f * 3 + 3)])
+			return
+
+
+## An INPUT from the other side as a test writes it: `words` from frame `first`.
+static func _input(first: int, words: PackedInt32Array, next_frame: int) -> PackedByteArray:
+	var m := NetProtocol.InputFrames.new()
+	m.first = first
+	m.words = words
+	m.next_frame = next_frame
+	return NetProtocol.encode(m)
 
 
 ## Both sides delivered the same pads; the first `delay` frames are zeros; every later frame
@@ -508,3 +598,123 @@ func test_session_log() -> void:
 			break
 	var bytes := back.to_bytes()
 	expect(NetLog.from_bytes(bytes.slice(0, bytes.size() - 1)) == null, "a truncated log is refused")
+
+
+## Rollback over a bad network: the live flows run ahead within their windows, mispredictions are
+## all caught and stepped again, and the confirmed streams are the same lockstep.
+func test_rollback_over_a_bad_network() -> void:
+	var link := _bad_link(31)
+	var net := _rollback(link, 8, 8)
+	net.run(1200)
+	expect(_settle(net), "the confirmed streams catch up with the live flows")
+	for side: TestSide in net.sides():
+		var s := side.session
+		expect_equal(s.state, NetSession.State.RUNNING, "still running")
+		expect(s.rollback and s.window == 8, "rollback with a window of 8")
+		expect(side.frames() > 1000, "frames: %d" % side.frames())
+		expect(side.rollbacks > 0, "mispredictions happened: %d" % side.rollbacks)
+		expect(side.ahead > 0 and side.ahead <= s.window, "the live flow ran ahead, at most the window: %d" % side.ahead)
+		expect(side.deepest <= s.window, "at most the window stepped again: %d" % side.deepest)
+		expect_equal(s.session_log().frames(), side.frames(), "the log holds the confirmed frames")
+		_expect_live_corrected(side)
+	expect(link.lost > 0 and link.held_back > 0, "the network was bad")
+	_expect_lockstep(net)
+
+
+## The delay rollback chooses, and the sides that fall back to lockstep.
+func test_rollback_start() -> void:
+	var net := _rollback(_slow_link(), 8, 2)
+	var host := net.host.session
+	var client := net.client.session
+	expect(host.rollback and client.rollback, "both predict")
+	expect_equal([host.window, client.window], [8, 2], "each side's own window")
+	var measured := NetSession.auto_delay(host.rtt_ms, host.jitter_ms)
+	expect(measured > 3, "a round trip that asks for delay: %d" % measured)
+	expect_equal(host.delay, measured - 2, "the delay less the smaller prediction")
+	expect_equal(client.delay, host.delay, "one delay")
+	var deep := _rollback(_slow_link(), 8, 8)
+	expect_equal(deep.host.session.delay, maxi(NetSession.auto_delay(deep.host.session.rtt_ms, deep.host.session.jitter_ms)
+		- NetSession.ROLLBACK_COVER, 1), "at most ROLLBACK_COVER less")
+	var slow := _rollback(_slow_link(), 8, 0)
+	expect(not slow.host.session.rollback and not slow.client.session.rollback, "a side without prediction: lockstep")
+	expect_equal(slow.host.session.window, 0, "no window")
+	expect_equal(slow.host.session.delay, NetSession.auto_delay(slow.host.session.rtt_ms, slow.host.session.jitter_ms),
+		"the whole measured delay")
+	var off := _net(_slow_link(), _hello(2, 3, "jp_rev1", 1, 8), _hello(2, 3, "jp_rev1", 1, 8), _config(false, false))
+	expect(off.run_until(off.both.bind(NetSession.State.RUNNING)), "both sides run")
+	expect(not off.host.session.rollback and not off.client.session.rollback, "the host's choice: lockstep")
+	for pair: TestNet in [net, slow, off]:
+		pair.run(300)
+		expect(pair.host.frames() > 200, "frames: %d" % pair.host.frames())
+		_expect_lockstep(pair)
+
+
+## The live flow against the other side's words, which the test writes itself: the window's end,
+## the prediction (the last real word, without Escape), the earliest misprediction whatever order
+## the words come in, a new prediction from the words that came, the log at the confirmed frames,
+## a pace the other side's window allows, and a live flow that stops short.
+func test_prediction_and_mispredictions() -> void:
+	var net := _rollback(LoopbackTransport.Link.new(), 8, 8, 2)
+	net.run(60)
+	net.client.active = false
+	net.run(60)
+	var host := net.host.session
+	var side := net.host
+	var c := host.confirmed()
+	expect_equal(host.frame, c + host.window, "the live flow waits at the window's end")
+	expect(host.waiting(), "and waits for the other side")
+	expect(not host.records_local(), "no new word while it waits")
+	expect_equal(side.frames(), c, "the confirmed stream at the last frame with both words")
+	expect_equal(host.session_log().frames(), c, "the log ends at the confirmed frames")
+	var last := net.client.recorded[c - 1] & NetProtocol.PAD_MASK
+	for f in range(c, host.frame):
+		expect_equal(side.live[f][1], last, "frame %d: the last real word predicted" % f)
+	var other := (last ^ 0x40) & NetProtocol.PAD_MASK
+	var send := func(first: int, words: PackedInt32Array) -> void:
+		net.ends[1].send_unreliable(_input(first, words, c))
+		net.tick()
+	# The prediction for c comes true; c + 2 and then c + 1 differ: the earliest is c + 1.
+	net.ends[1].send_unreliable(_input(c, PackedInt32Array([last]), c))
+	net.ends[1].send_unreliable(_input(c + 2, PackedInt32Array([other]), c))
+	net.ends[1].send_unreliable(_input(c + 1, PackedInt32Array([other | NetProtocol.ESCAPE_BIT]), c))
+	net.now += 17
+	net.link.now_ms = net.now
+	host.poll(net.now)
+	expect_equal(host.confirmed(), c + 3, "three frames more with both words")
+	expect_equal(host.take_mismatch(), c + 1, "the earliest misprediction")
+	expect_equal(host.take_mismatch(), -1, "taken once")
+	# Stepped again from c + 3, the frames predict the newest real word: c + 2's.
+	for f in range(c + 3, host.frame):
+		expect_equal(host.live_pads(f)[1], other, "frame %d: predicted again from the words that came" % f)
+	expect_equal(host.live_pads(c + 1), PackedInt32Array([side.live[c + 1][0], other, 2]), "a real word with its Escape")
+	# Escape is a one-tick press: never predicted.
+	send.call(c + 3, PackedInt32Array([other | NetProtocol.ESCAPE_BIT]))
+	expect_equal(host.live_pads(c + 5)[2], 0, "no Escape predicted")
+	expect_equal(host.live_pads(c + 5)[1], other, "the pad is")
+	# The other side may be up to its window past this side's words, not further.
+	var words := host._local_words.size()
+	net.ends[1].send_unreliable(_input(c + 4, PackedInt32Array(), words + 8))
+	net.ends[1].send_unreliable(_input(c + 4, PackedInt32Array(), words + 9))
+	host.poll(net.now)
+	expect_equal(host._malformed_run, 1, "a pace within the window is taken, one beyond it is not")
+	# A live flow that stops short forgets its predictions there: no misprediction from them.
+	host.set_frame(c + 5)
+	expect(not host.records_local(), "no new word once it stopped short of its words")
+	net.ends[1].send_unreliable(_input(c + 6, PackedInt32Array([other ^ 0x10]), c))
+	host.poll(net.now)
+	expect_equal(host.take_mismatch(), -1, "a frame not stepped since is no misprediction")
+
+
+## Leaving out a tick for the pace drops only a new live frame: the words still go out and the
+## confirmed stream still steps.
+func test_rollback_pace() -> void:
+	var net := _rollback(LoopbackTransport.Link.new(), 8, 8, 2)
+	net.client.slow_every = 4
+	net.run(900)
+	expect(net.host.skips > 0, "the side ahead leaves out ticks")
+	expect_equal(net.client.skips, 0, "the side behind never does")
+	expect(_settle(net), "the confirmed streams catch up")
+	for side: TestSide in net.sides():
+		expect(side.frames() > 600, "frames: %d" % side.frames())
+		_expect_live_corrected(side)
+	_expect_lockstep(net)

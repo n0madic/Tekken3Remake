@@ -1,13 +1,13 @@
 class_name NetProtocol
 extends RefCounted
-## The binary messages of stage-1 netplay (delay-based lockstep, remake-plan.md): little-endian
+## The binary messages of netplay (delay-based lockstep and rollback, remake-plan.md): little-endian
 ## fields written with `PackedByteArray.encode_*`, never Variants. Every packet starts with the
 ## magic "T3NP", the protocol version (u16) and the message type (u8); that header keeps its
 ## layout in every version, so a peer of another version is recognised (`peek_version`) rather
 ## than taken for garbage. The decoders check every length and range and return null on any
 ## malformed packet; nothing of a peer's packet is trusted before it decodes.
 
-const VERSION := 1
+const VERSION := 2
 const MAGIC := 0x504E3354                  ## "T3NP" read as a little-endian u32
 const HEADER_SIZE := 7
 ## Message types.
@@ -21,6 +21,9 @@ const SOURCE_MAX := 16                     ## characters of `manifest.source`, p
 const DIGEST_SIZE := 32                    ## SHA-256 of the converted data (SimDataDigest)
 const PROGRESS_SIZE := GameProgress.SAVE_BLOCK + GameProgress.RECORDS_SIZE  ## GameProgress.save_data()
 const MAX_DELAY := 8                       ## input delay in frames
+## Frames a side's live flow may run past the last frame with both words (rollback's window).
+# TODO: StateCopy.MAX_PREDICTION once the state copy lands; its ring window covers this many.
+const MAX_PREDICTION := 8
 const MAX_INPUT_FRAMES := 64               ## frames of one INPUT
 const PAD_MASK := 0xFFFF
 const ESCAPE_BIT := 0x10000                ## the Escape key in an input word (the pause menu's exit)
@@ -28,8 +31,8 @@ const WORD_MASK := PAD_MASK | ESCAPE_BIT
 const U32_MASK := 0xFFFFFFFF
 const NO_CHECKPOINT := U32_MASK            ## INPUT's checkpoint frame when there is none yet
 
-const _HELLO_FIXED := HEADER_SIZE + 1 + 3 * DIGEST_SIZE
-const _START_SIZE := HEADER_SIZE + 4 + 1 + 1 + 4 + PROGRESS_SIZE
+const _HELLO_FIXED := HEADER_SIZE + 1 + 3 * DIGEST_SIZE + 1
+const _START_SIZE := HEADER_SIZE + 4 + 1 + 1 + 4 + PROGRESS_SIZE + 1
 const _READY_SIZE := HEADER_SIZE + 8
 const _INPUT_FIXED := HEADER_SIZE + 4 + 4 + 1 + 4 + 4 + 4 + 4 + 8
 const _BYE_SIZE := HEADER_SIZE + 1
@@ -48,6 +51,9 @@ class Hello:
 	var sim_digest := PackedByteArray()    ## of the data the simulation reads
 	var ja_digest := PackedByteArray()     ## of the Japanese move lists, zeros when absent
 	var en_digest := PackedByteArray()     ## of the English move lists, zeros when absent
+	## The frames this side can predict and step again in one tick (NetBench), 0..MAX_PREDICTION;
+	## 0: lockstep only.
+	var prediction := 0
 
 	func _init() -> void:
 		type = HELLO
@@ -64,6 +70,7 @@ class Start:
 	var english := false                   ## the text language (move list lengths are sim state)
 	var rules := 0                         ## RuleSet bits, u32
 	var progress := PackedByteArray()      ## the host's GameProgress.save_data(), PROGRESS_SIZE bytes
+	var rollback := false                  ## both sides predict (else lockstep)
 
 	func _init() -> void:
 		type = START
@@ -156,7 +163,8 @@ static func _encode_hello(m: Hello) -> PackedByteArray:
 	var source := m.source.to_ascii_buffer()
 	if source.size() != m.source.length() or not _printable(source) or source.size() > SOURCE_MAX \
 			or m.sim_digest.size() != DIGEST_SIZE \
-			or m.ja_digest.size() != DIGEST_SIZE or m.en_digest.size() != DIGEST_SIZE:
+			or m.ja_digest.size() != DIGEST_SIZE or m.en_digest.size() != DIGEST_SIZE \
+			or m.prediction < 0 or m.prediction > MAX_PREDICTION:
 		return PackedByteArray()
 	var b := _header(HELLO, _HELLO_FIXED + source.size())
 	b[HEADER_SIZE] = source.size()
@@ -165,6 +173,7 @@ static func _encode_hello(m: Hello) -> PackedByteArray:
 		for i in part.size():
 			b[at + i] = part[i]
 		at += part.size()
+	b[at] = m.prediction
 	return b
 
 
@@ -184,6 +193,9 @@ static func _decode_hello(b: PackedByteArray) -> Hello:
 	m.sim_digest = b.slice(at, at + DIGEST_SIZE)
 	m.ja_digest = b.slice(at + DIGEST_SIZE, at + 2 * DIGEST_SIZE)
 	m.en_digest = b.slice(at + 2 * DIGEST_SIZE, at + 3 * DIGEST_SIZE)
+	m.prediction = b[at + 3 * DIGEST_SIZE]
+	if m.prediction > MAX_PREDICTION:
+		return null
 	return m
 
 
@@ -208,6 +220,7 @@ static func _encode_start(m: Start) -> PackedByteArray:
 	at += 10
 	for i in PROGRESS_SIZE:
 		b[at + i] = m.progress[i]
+	b[at + PROGRESS_SIZE] = 1 if m.rollback else 0
 	return b
 
 
@@ -217,7 +230,8 @@ static func _decode_start(b: PackedByteArray) -> Start:
 	var at := HEADER_SIZE
 	var delay := b[at + 4]
 	var english := b[at + 5]
-	if delay < 1 or delay > MAX_DELAY or english > 1:
+	var rollback := b[at + 10 + PROGRESS_SIZE]
+	if delay < 1 or delay > MAX_DELAY or english > 1 or rollback > 1:
 		return null
 	var m := Start.new()
 	m.seed = b.decode_u32(at)
@@ -225,6 +239,7 @@ static func _decode_start(b: PackedByteArray) -> Start:
 	m.english = english == 1
 	m.rules = b.decode_u32(at + 6)
 	m.progress = b.slice(at + 10, at + 10 + PROGRESS_SIZE)
+	m.rollback = rollback == 1
 	return m
 
 

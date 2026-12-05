@@ -1,9 +1,9 @@
 class_name NetSession
 extends RefCounted
-## One stage-1 netplay session (remake-plan.md): delay-based lockstep over a NetTransport, where
-## the two sides exchange nothing but their 16-bit pad words per frame (the core simulation is
-## deterministic). No Node and no clock of its own: the owner calls `poll(now_ms)` every tick with
-## its time, so the tests drive it deterministically.
+## One netplay session (remake-plan.md): delay-based lockstep, or rollback, over a NetTransport,
+## where the two sides exchange nothing but their 16-bit pad words per frame (the core simulation
+## is deterministic). No Node and no clock of its own: the owner calls `poll(now_ms)` every tick
+## with its time, so the tests drive it deterministically.
 ##
 ## IDLE → CONNECTING (`begin`) → HANDSHAKE (transport connected: HELLO both ways, pings) →
 ## STARTING (the host chose the delay and sent START; the owner builds the flow from
@@ -15,6 +15,14 @@ extends RefCounted
 ## stalls and samples nothing, so the delay stays exactly `delay` frames. Frames 0..delay-1 are
 ## zeros on both sides. Every `advance` (stalled or not) sends all local frames the other side has
 ## not acknowledged.
+##
+## Rollback (START's `rollback`, when both sides' HELLO offer a prediction): the owner keeps a
+## confirmed flow, stepped by `pads` up to `confirmed()`, and a live flow that runs up to `window`
+## frames further with `live_pads`, where the other side's missing words are predicted (its last
+## real word, without Escape). A real word that differs from the prediction the live flow used is
+## a misprediction (`take_mismatch`): the owner copies the confirmed flow into the live one and
+## steps it again. `frame` is the live flow's next frame; the log, the checkpoints and the end come
+## from the confirmed flow (`set_stepped`), as in lockstep.
 
 enum State { IDLE, CONNECTING, HANDSHAKE, STARTING, RUNNING, ENDED }
 ## Why a session ended; also the reason a BYE carries.
@@ -33,6 +41,9 @@ const SYNC_WINDOW := 60                    ## frames over which the frame advant
 const INPUT_WINDOW := 256                  ## remote frames accepted beyond the last contiguous one
 const CHECKPOINT_KEEP := 1024              ## frames of checkpoints kept for comparison
 const MAX_RTT_MS := 60000                  ## longer round trips are bogus samples
+## In rollback the delay is the measured one less the frames both sides predict, but at most this
+## many less: deeper corrections cost more than a frame of delay.
+const ROLLBACK_COVER := 4
 
 var state := State.IDLE
 var end_reason := EndReason.NONE
@@ -51,7 +62,11 @@ var peer_hello: NetProtocol.Hello          ## the other side's, once received an
 var config: NetProtocol.Start
 ## The agreed configuration (delay and language decided), from STARTING on; null before.
 var start_message: NetProtocol.Start
-var frame := 0                             ## the next frame `advance` delivers
+var frame := 0                             ## the next frame `advance` delivers (rollback: the live flow steps)
+var rollback := false                      ## from STARTING on: START's choice
+## From STARTING on: the frames past `confirmed()` the live flow may step (this side's HELLO
+## prediction in rollback, else 0); `set_window` lowers it.
+var window := 0
 var ready_sent := false                    ## `ready` was called: the owner built the session's flow
 
 var _transport: NetTransport
@@ -83,6 +98,12 @@ var _latest_digest := 0
 var _log_checkpoints := PackedInt64Array()
 var _advantage_sum := 0.0
 var _advantage_count := 0
+var _window_limit := 0
+var _stepped := 0                          ## the frames the confirmed flow stepped: the log's length
+## Frame → the other side's word the live flow stepped it with, a prediction, until the real word
+## arrives.
+var _predicted: Dictionary[int, int] = {}
+var _mismatch := -1                        ## the earliest mispredicted frame since `take_mismatch`
 
 
 ## `host_config` is the host's START template (its delay and language are decided here); the
@@ -171,7 +192,8 @@ func ready(start_digest: int) -> void:
 ## player 2)], then `frame` moves on; empty while the other side's word is missing (a stall) or
 ## outside RUNNING. `local_word` is this tick's pad word (bit 16 Escape); it becomes frame
 ## `frame + delay` the first time that frame is asked for, and is ignored while stalled. Lockstep
-## made of the steps below: `add_local`, `exchange`, `can_step`, `pads` and `set_frame`.
+## made of the steps below: `add_local`, `exchange`, `can_step`, `pads`, `set_frame` and
+## `set_stepped`.
 func advance(local_word: int) -> PackedInt32Array:
 	if state != State.RUNNING:
 		return PackedInt32Array()
@@ -182,6 +204,7 @@ func advance(local_word: int) -> PackedInt32Array:
 		return PackedInt32Array()
 	var result := pads(frame)
 	set_frame(frame + 1)
+	set_stepped(frame)
 	return result
 
 
@@ -211,19 +234,39 @@ func confirmed() -> int:
 	return _remote_contiguous
 
 
-## Whether frame `f` can be stepped now.
+## Whether frame `f` can be stepped now: both words are here, or (rollback) it is at most `window`
+## frames past them.
 func can_step(f: int) -> bool:
-	return f < confirmed()
+	return f < confirmed() + window and f < _local_words.size()
 
 
 ## The pads of frame `f` (< `confirmed()`), as `advance` gives them.
 func pads(f: int) -> PackedInt32Array:
 	var words := _pair(f)
-	var escape := 0
-	for player in 2:
-		if words[player] & NetProtocol.ESCAPE_BIT:
-			escape |= 1 << player
-	return PackedInt32Array([words[0] & NetProtocol.PAD_MASK, words[1] & NetProtocol.PAD_MASK, escape])
+	return _pads(words[0], words[1])
+
+
+## The pads the live flow steps frame `f` with (`can_step(f)`): the real words, or a prediction for
+## the other side's missing one (its last real word before `f`, without Escape), kept until the
+## real word arrives; a different one is a misprediction (`take_mismatch`). Stepping a frame again
+## asks again: the prediction follows the words that have arrived since.
+func live_pads(f: int) -> PackedInt32Array:
+	var theirs := 0
+	if f < _remote_known.size() and _remote_known[f]:
+		theirs = _remote_words[f]
+		_predicted.erase(f)
+	else:
+		theirs = _predict(f)
+		_predicted[f] = theirs
+	var mine := _local_words[f]
+	return _pads(mine, theirs) if local_player == 0 else _pads(theirs, mine)
+
+
+## The earliest frame the live flow stepped with a mispredicted word since the last call; -1 if none.
+func take_mismatch() -> int:
+	var m := _mismatch
+	_mismatch = -1
+	return m
 
 
 ## This tick could not step for want of the other side's words: the stall's clock starts.
@@ -232,11 +275,26 @@ func stall() -> void:
 		_stall_since = _now
 
 
-## The next frame to step is `f`: a later one ends the stall.
+## The next frame to step is `f`: a later one ends the stall; an earlier one (the live flow stepped
+## again but stopped short) forgets the predictions from `f` on.
 func set_frame(f: int) -> void:
 	if f > frame:
 		_stall_since = -1
+	elif f < frame:
+		for g: int in _predicted.keys():
+			if g >= f:
+				_predicted.erase(g)
 	frame = f
+
+
+## The confirmed flow has stepped `f` frames (all < `confirmed()`): the session log holds as many.
+func set_stepped(f: int) -> void:
+	_stepped = f
+
+
+## Lowers the live flow's window (its steps grew dearer); never above this side's HELLO prediction.
+func set_window(p: int) -> void:
+	window = clampi(p, 0, _window_limit)
 
 
 ## This side's StateDigest after frame `frame_number` (every CHECKPOINT_INTERVAL frames). A
@@ -309,8 +367,10 @@ func session_log() -> NetLog:
 		result.progress = start_message.progress
 	result.local_player = local_player
 	result.delay = delay
-	result.pads.resize(frame * 2)
-	for f in frame:
+	result.rollback = rollback
+	var frames := mini(_stepped, _remote_contiguous)
+	result.pads.resize(frames * 2)
+	for f in frames:
 		var words := _pair(f)
 		result.pads[f * 2] = words[0]
 		result.pads[f * 2 + 1] = words[1]
@@ -350,6 +410,12 @@ func _enter_handshake() -> void:
 ## Both sides' input buffers with the agreed delay: frames 0..delay-1 are zeros already held.
 func _enter_starting() -> void:
 	frame = 0
+	_stepped = 0
+	rollback = start_message.rollback
+	_window_limit = mini(hello.prediction, NetProtocol.MAX_PREDICTION) if rollback else 0
+	window = _window_limit
+	_predicted.clear()
+	_mismatch = -1
 	_local_words.resize(delay)
 	_local_words.fill(0)
 	_remote_words.resize(delay)
@@ -368,7 +434,12 @@ func _send_start() -> void:
 	m.progress = config.progress
 	m.english = config.english if _common_language(config.english) else not config.english
 	_measure_rtt()
-	m.delay = clampi(forced_delay, 1, NetProtocol.MAX_DELAY) if forced_delay > 0 else auto_delay(rtt_ms, jitter_ms)
+	var cover := mini(mini(hello.prediction, peer_hello.prediction), ROLLBACK_COVER)
+	m.rollback = config.rollback and cover > 0
+	var measured := auto_delay(rtt_ms, jitter_ms)
+	if m.rollback:
+		measured = maxi(measured - cover, 1)
+	m.delay = clampi(forced_delay, 1, NetProtocol.MAX_DELAY) if forced_delay > 0 else measured
 	var bytes := NetProtocol.encode(m)
 	if bytes.is_empty():
 		end(EndReason.FAILED, "the session configuration does not fit the protocol")
@@ -376,7 +447,8 @@ func _send_start() -> void:
 	start_message = m
 	delay = m.delay
 	_transport.send_reliable(bytes)
-	Log.info("netplay: start, round trip %d ms ± %d, delay %d" % [rtt_ms, jitter_ms, delay])
+	Log.info("netplay: start, round trip %d ms ± %d, delay %d, %s" % [rtt_ms, jitter_ms, delay,
+		"rollback (prediction %d and %d)" % [hello.prediction, peer_hello.prediction] if m.rollback else "lockstep"])
 	_enter_starting()
 
 
@@ -474,10 +546,11 @@ func _on_input(m: NetProtocol.InputFrames) -> bool:
 			return false
 		_on_ping(m)
 		return true
-	# Frames beyond the window, acknowledgements or a pace beyond what was sent: not a peer of ours.
+	# Frames beyond the window, acknowledgements or a pace beyond what was sent (and what the other
+	# side may predict): not a peer of ours.
 	var end_frame := m.first + m.words.size()
 	if end_frame > _remote_contiguous + INPUT_WINDOW or m.ack >= _local_words.size() \
-			or m.next_frame > _local_words.size():
+			or m.next_frame > _local_words.size() + _peer_window():
 		return false
 	for i in m.words.size():
 		var f := m.first + i
@@ -492,6 +565,10 @@ func _on_input(m: NetProtocol.InputFrames) -> bool:
 			continue
 		_remote_words[f] = m.words[i]
 		_remote_known[f] = 1
+		if _predicted.has(f):
+			if _predicted[f] != m.words[i]:
+				_mismatch = f if _mismatch < 0 else mini(_mismatch, f)
+			_predicted.erase(f)
 	while _remote_contiguous < _remote_known.size() and _remote_known[_remote_contiguous]:
 		_remote_contiguous += 1
 	_peer_ack = maxi(_peer_ack, m.ack)
@@ -598,6 +675,26 @@ func _ping_clock() -> int:
 static func _newer(a: int, b: int) -> bool:
 	var d := (a - b) & NetProtocol.U32_MASK
 	return d != 0 and d < 0x80000000
+
+
+## The frames past this side's input the other side's live flow may step.
+func _peer_window() -> int:
+	return mini(peer_hello.prediction, NetProtocol.MAX_PREDICTION) if rollback else 0
+
+
+## The other side's word predicted for frame `f`: its last real word before `f`, without Escape (a
+## one-tick press is never repeated).
+func _predict(f: int) -> int:
+	var g := mini(f, _remote_known.size()) - 1
+	while g >= 0 and not _remote_known[g]:
+		g -= 1
+	return _remote_words[g] & NetProtocol.PAD_MASK if g >= 0 else 0
+
+
+## Pads as `advance` gives them, from both players' words (bit 16 Escape).
+static func _pads(p1: int, p2: int) -> PackedInt32Array:
+	var escape := (1 if p1 & NetProtocol.ESCAPE_BIT else 0) | (2 if p2 & NetProtocol.ESCAPE_BIT else 0)
+	return PackedInt32Array([p1 & NetProtocol.PAD_MASK, p2 & NetProtocol.PAD_MASK, escape])
 
 
 ## Both players' words of frame `f` (bit 16 Escape).
