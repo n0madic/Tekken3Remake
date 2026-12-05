@@ -13,3 +13,24 @@ var counter := 0                    ## 0x80098BDC
 var echo_voice := 0                 ## 0x800A0D40: SPU voice of the next replay echo
 var segments: Array[Array] = [[], []]       ## projectile segments (start, end) per owner
 var lights: Array[PackedInt32Array] = []    ## the frame's point lights (x, y, z, kind)
+
+
+## Every field of the pool into `h` (the effect pool's characterization hash and the netplay
+## state digest): the objects in allocation order, the globals, the segments and the lights.
+func mix_into(h: FnvHash) -> void:
+	h.mix(objects.size())
+	for o: EffectObjects.Obj in objects:
+		for v: int in [o.type, o.flags, o.state, o.model, o.pitch, o.yaw, o.speed, o.vx, o.vy, o.vz, o.x, o.y, o.z,
+				o.px, o.py, o.pz, o.a, o.b, o.c, o.d, o.clut, o.tpage, o.uv, o.uv_table, 1 if o.gone else 0]:
+			h.mix(v)
+	for v: int in [live, replay_glows, end_cleared, burn_flags, glow_mask[0], glow_mask[1], counter, echo_voice]:
+		h.mix(v)
+	for owner: Array in segments:
+		h.mix(owner.size())
+		for segment: PackedInt32Array in owner:
+			for v: int in segment:
+				h.mix(v)
+	h.mix(lights.size())
+	for light: PackedInt32Array in lights:
+		for v: int in light:
+			h.mix(v)

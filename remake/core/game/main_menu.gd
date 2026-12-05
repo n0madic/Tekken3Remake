@@ -139,14 +139,20 @@ func _step() -> void:
 			g.goto_transition(GameFlow.State.TITLE)
 
 
+## The remake's way into a mode without the title and the menu (a netplay session starts VS MODE
+## at once): on a flow just built, what the boot leaves for the loader (no mode overlay loaded) and
+## what the menu's opening sets up (controllers, players, the key tables from the progress), then
+## the mode starts as the menu's choice by `players` (the pads that chose: bit 0 player 1) starts it.
+func start_from_boot(mode: int, players: int) -> void:
+	g.region.loaded_mode_overlay = 0xFF
+	_reset_players()
+	ModeStart.start(g, mode, players)
+
+
 ## Sub-state 0: the controllers reset, the players and the key configuration, the entries (Tekken
 ## Ball and Theater once unlocked, NEW while their counter is below 3).
 func _open() -> void:
-	g.controllers_reset()
-	g.globals.player_active[1] = 0
-	g.globals.player_active[0] = 0
-	button_map(0)
-	button_map(1)
+	_reset_players()
 	entries.clear()
 	chosen = 0
 	for e in g.data.menu_entries:
@@ -170,6 +176,16 @@ func _open() -> void:
 	scroll = 0
 	glow = 0
 	g.sub = 1
+
+
+## The menu's opening of the players: the controllers reset, nobody active, each player's key
+## table from the progress's button layout.
+func _reset_players() -> void:
+	g.controllers_reset()
+	g.globals.player_active[1] = 0
+	g.globals.player_active[0] = 0
+	button_map(0)
+	button_map(1)
 
 
 ## FUN_800DE7B4: a player's button layout (the save block's actions per pad button) into the

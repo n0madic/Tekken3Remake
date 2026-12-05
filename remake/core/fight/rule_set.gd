@@ -6,6 +6,14 @@ extends RefCounted
 ## both regions play as Japan Rev.1 and differ only in their texts (GameRam, FlowData).
 
 const FIX_PREFIX := "fix_"
+## The fix flags in a fixed order: bit i of a rule word (`to_bits`, the netplay session's rules) is
+## FLAGS[i]. New flags are appended, so a word keeps its meaning.
+const FLAGS := [
+	"fix_juggle_arc_overflow", "fix_elbow_bend_overflow", "fix_segment_hit_overflow", "fix_tap_latch_register",
+	"fix_ai_lookahead_row", "fix_ai_candidate_pick", "fix_ai_continuation", "fix_ai_guard_count",
+	"fix_ai_damage_history", "fix_unlock_pace", "fix_team_least_used", "fix_ball_opponent", "fix_ball_cpu",
+	"fix_force_slot_timers",
+]
 
 var fix_juggle_arc_overflow := false     ## #7 LaunchTrajectory's wrapped flight time
 var fix_elbow_bend_overflow := false     ## #8 IkSolveLimb's 32-bit product
@@ -39,3 +47,20 @@ func set_gameplay_fixes(on: bool) -> void:
 		var field: String = property["name"]
 		if field.begins_with(FIX_PREFIX):
 			set(field, on)
+
+
+## The flags as a word: bit i is FLAGS[i].
+func to_bits() -> int:
+	var bits := 0
+	for i in FLAGS.size():
+		if get(FLAGS[i] as String) as bool:
+			bits |= 1 << i
+	return bits
+
+
+## The rules a word stands for (`to_bits`).
+static func from_bits(bits: int) -> RuleSet:
+	var r := RuleSet.new()
+	for i in FLAGS.size():
+		r.set(FLAGS[i] as String, bits >> i & 1 != 0)
+	return r
