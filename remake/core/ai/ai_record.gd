@@ -70,6 +70,32 @@ func _init() -> void:
 		history.append(null)
 
 
+func copy_state_from(src: CpuRecord, memo: StateCopy) -> void:
+	super(src, memo)
+	var s := src as AiRecord
+	target = memo.fighter(s.target)
+	distance = s.distance
+	angle = s.angle
+	situation = s.situation
+	throw_row = s.throw_row.duplicate()
+	strings_count = s.strings_count
+	strings = s.strings.duplicate(true)
+	planned_count = s.planned_count
+	planned = s.planned.duplicate(true)
+	links_count = s.links_count
+	links = s.links.duplicate(true)
+	history = s.history.duplicate()
+	history_at = s.history_at
+	reload_timer = s.reload_timer
+	opp_breath = s.opp_breath
+	opp_gon_special = s.opp_gon_special
+	adaptive = s.adaptive
+	input_mode = s.input_mode
+	own_bands = s.own_bands.duplicate()
+	opp_bands = s.opp_bands.duplicate()
+	force_words = s.force_words
+
+
 ## Byte `i` of the difficulty words (words 0–1 hold four bytes).
 func param_byte(i: int) -> int:
 	return ((params[i >> 1] & 0xFFFF) >> (8 * (i & 1))) & 0xFF

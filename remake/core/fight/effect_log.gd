@@ -22,12 +22,16 @@ class Entry:
 
 	func copy() -> Entry:
 		var out := Entry.new()
-		out.point = point.duplicate()
-		out.direction = direction.duplicate()
-		out.mode = mode
-		out.set = set
-		out.index = index
+		out.copy_state_from(self)
 		return out
+
+	## Another entry copied into this one in place.
+	func copy_state_from(src: Entry) -> void:
+		point = src.point.duplicate()
+		direction = src.direction.duplicate()
+		mode = src.mode
+		set = src.set
+		index = src.index
 
 
 var on := 0
@@ -48,6 +52,19 @@ func _init(entry_count: int, cycle_limit: int) -> void:
 
 
 ## At a round start: the log starts empty.
+## Another log copied into this one in place (a state copy, StateCopy).
+func copy_state_from(src: EffectLog) -> void:
+	on = src.on
+	frame = src.frame
+	read = src.read
+	cycle = src.cycle
+	write = src.write
+	slots = src.slots.duplicate()
+	_cycle_limit = src._cycle_limit
+	for i in entries.size():
+		entries[i].copy_state_from(src.entries[i])
+
+
 func reset() -> void:
 	on = 1
 	frame = 0

@@ -91,6 +91,95 @@ var opp_attack := 0                      ## PS1 +0x234, arcade +0x2D0
 var params := PackedInt32Array()         ## PS1 +0x238, arcade +0x2D4: the difficulty words
 
 
+## Another CPU's record copied into this one in place (a state copy, StateCopy); each build's record
+## adds its own fields.
+func copy_state_from(src: CpuRecord, _memo: StateCopy) -> void:
+	slot = src.slot
+	frame_count = src.frame_count
+	pad = src.pad
+	prev_pad = src.prev_pad
+	script_steps = src.script_steps.duplicate()
+	script_at = src.script_at
+	band = src.band
+	reach_band = src.reach_band
+	prev_distance = src.prev_distance
+	distance_change = src.distance_change
+	move_changed = src.move_changed
+	far_count = src.far_count
+	move_frames = src.move_frames
+	health_seen = src.health_seen
+	pose_frame_seen = src.pose_frame_seen
+	neutral_action = src.neutral_action
+	approach = src.approach
+	approach_kind = src.approach_kind
+	crouching = src.crouching
+	guarding = src.guarding
+	approach_hold = src.approach_hold
+	setup_cooldown = src.setup_cooldown
+	neutral_cooldown = src.neutral_cooldown
+	air_cooldown = src.air_cooldown
+	direction_hold = src.direction_hold
+	crouch_timer = src.crouch_timer
+	crouch_attack_hold = src.crouch_attack_hold
+	move_frame_seen = src.move_frame_seen
+	attacking = src.attacking
+	special_open = src.special_open
+	whiff_timer = src.whiff_timer
+	collected_move = src.collected_move
+	pressed_move = src.pressed_move
+	last_attack = src.last_attack
+	wait = src.wait
+	guard_holds = src.guard_holds
+	guard_delay = src.guard_delay
+	cancel_wait = src.cancel_wait
+	candidate_count = src.candidate_count
+	marked_count = src.marked_count
+	hook_opponent = src.hook_opponent
+	hook_own = src.hook_own
+	filter_no_lows = src.filter_no_lows
+	announced_frames = src.announced_frames
+	passed_frames = src.passed_frames
+	vs_stance = src.vs_stance
+	move_block = src.move_block
+	guard_suspend = src.guard_suspend
+	parried = src.parried
+	punish = src.punish
+	throw_next = src.throw_next
+	throw_chance = src.throw_chance
+	evade_reason = src.evade_reason
+	guard_memory = src.guard_memory
+	evasion = src.evasion
+	throw_steps = src.throw_steps
+	throw_list = src.throw_list
+	throw_press_frame = src.throw_press_frame
+	throw_move = src.throw_move
+	strings_on = src.strings_on
+	no_strings = src.no_strings
+	planned_on = src.planned_on
+	links_on = src.links_on
+	link_skip = src.link_skip
+	link_last = src.link_last
+	attacks_in_row = src.attacks_in_row
+	attack_limit = src.attack_limit
+	opp_move_changed = src.opp_move_changed
+	opp_down = src.opp_down
+	opp_until = src.opp_until
+	opp_coming = src.opp_coming
+	opp_unblockable = src.opp_unblockable
+	opp_charging = src.opp_charging
+	coming_seen = src.coming_seen
+	opp_grabs = src.opp_grabs
+	opp_string = src.opp_string
+	opp_high = src.opp_high
+	own_word = src.own_word
+	own_state = src.own_state
+	own_attack = src.own_attack
+	opp_word = src.opp_word
+	opp_state = src.opp_state
+	opp_attack = src.opp_attack
+	params = src.params.duplicate()
+
+
 ## Difficulty word `i`.
 func word(i: int) -> int:
 	return params[i]

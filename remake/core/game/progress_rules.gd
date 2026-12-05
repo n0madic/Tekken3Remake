@@ -12,8 +12,7 @@ const UNLOCK_STEPS := 14                ## the schedule's steps
 const UNLOCK_STEP_MASK := 0x83FF        ## the bit positions FUN_800B2350 tests (bug #29)
 const SECOND_CLEARS := 0x10900          ## the second-clear bits: Kuma (Panda), Eddy (Tiger), Gun Jack
 ## Start costumes unlocked by usage: (character, usage, costume bit).
-static var USAGE_COSTUMES: Array[PackedInt32Array] = [PackedInt32Array([9, 50, 0x200]),
-	PackedInt32Array([7, 50, 0x80]), PackedInt32Array([18, 25, 0x40000]), PackedInt32Array([16, 10, 0x10000])]
+const USAGE_COSTUMES: Array[Array] = [[9, 50, 0x200], [7, 50, 0x80], [18, 25, 0x40000], [16, 10, 0x10000]]
 
 var progress: GameProgress
 var globals: GameGlobals
@@ -120,9 +119,9 @@ func _open_theater() -> void:
 
 ## FUN_800567A0: Start costumes by usage, then one more schedule step per 100 (then 50) fights.
 func play_unlocks() -> void:
-	for rule: PackedInt32Array in USAGE_COSTUMES:
-		if progress.usage(rule[0]) >= rule[1]:
-			add_start_costume(rule[2])
+	for rule: Array in USAGE_COSTUMES:
+		if progress.usage(rule[0] as int) >= (rule[1] as int):
+			add_start_costume(rule[2] as int)
 	update_unlock_class()
 	var need := 50 if progress.play_steps_seen != 0 else 100
 	if progress.fights_since_unlock >= need:

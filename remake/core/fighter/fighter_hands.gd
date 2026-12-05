@@ -34,6 +34,23 @@ var wing_variant := 0
 var replay_levels := PackedInt32Array()   ## the channel values a replay shows; empty while none plays
 
 
+## Another fighter's hands copied into these (a state copy, StateCopy).
+func copy_state_from(src: FighterHands) -> void:
+	current = src.current.duplicate()
+	target = src.target.duplicate()
+	rate = src.rate.duplicate()
+	variant = src.variant.duplicate()
+	face = src.face
+	face_speed = src.face_speed
+	ogre_level = src.ogre_level
+	ogre_target = src.ogre_target
+	ogre_rate = src.ogre_rate
+	wing_frame = src.wing_frame
+	wing_phase = src.wing_phase
+	wing_first = src.wing_first
+	wing_variant = src.wing_variant
+	replay_levels = src.replay_levels.duplicate()
+
 ## The channel values the arcade models draw their hands (and True Ogre's tail) by: the replay's
 ## recorded ones while it plays, else the live ones. The game's replay keeps only the coarse
 ## `variant` of each hand, which a PlayStation model shows; the live `current` is left alone in a

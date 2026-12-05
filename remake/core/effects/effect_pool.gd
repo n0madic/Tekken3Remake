@@ -15,6 +15,27 @@ var segments: Array[Array] = [[], []]       ## projectile segments (start, end) 
 var lights: Array[PackedInt32Array] = []    ## the frame's point lights (x, y, z, kind)
 
 
+## Another fight's pool copied into this one in place (a state copy, StateCopy); this pool's objects
+## are reused for the source's.
+func copy_state_from(src: EffectPool) -> void:
+	var n := src.objects.size()
+	var kept := mini(objects.size(), n)
+	objects.resize(n)
+	for i in n:
+		if i >= kept:
+			objects[i] = EffectObjects.Obj.new()
+		objects[i].copy_state_from(src.objects[i])
+	live = src.live
+	replay_glows = src.replay_glows
+	end_cleared = src.end_cleared
+	burn_flags = src.burn_flags
+	glow_mask = src.glow_mask.duplicate()
+	counter = src.counter
+	echo_voice = src.echo_voice
+	segments = src.segments.duplicate(true)
+	lights = src.lights.duplicate(true)
+
+
 ## Every field of the pool into `h` (the effect pool's characterization hash and the netplay
 ## state digest): the objects in allocation order, the globals, the segments and the lights.
 func mix_into(h: FnvHash) -> void:

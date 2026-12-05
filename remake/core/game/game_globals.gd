@@ -16,6 +16,21 @@ var save_error := 0                                ## 0x800AE429: frames of AUTO
 var display_on := 0                                ## 0x80095850 (FUN_80029860)
 
 
+## Another flow's globals copied into these in place (a state copy, StateCopy).
+func copy_state_from(src: GameGlobals) -> void:
+	player_char = src.player_char.duplicate()
+	player_costume = src.player_costume.duplicate()
+	player_cpu = src.player_cpu.duplicate()
+	player_active = src.player_active.duplicate()
+	player_keep = src.player_keep.duplicate()
+	controller = src.controller.duplicate()
+	other_player = src.other_player
+	win_streak = src.win_streak
+	save_pending = src.save_pending
+	save_error = src.save_error
+	display_on = src.display_on
+
+
 ## FUN_80051474: `player` wins ties; the other side is the other player.
 func set_tie_winner(fight: FightState, player: int) -> void:
 	fight.tie_choice = player & 0xFF

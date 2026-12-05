@@ -19,6 +19,24 @@ var airborne := 0               ## +0x27
 var no_damage := 0              ## +0x28
 
 
+## Another slot copied into this one (a state copy, StateCopy).
+func copy_state_from(src: HitSlot) -> void:
+	point = src.point.duplicate()
+	direction = src.direction.duplicate()
+	zone = src.zone
+	base_damage = src.base_damage
+	damage = src.damage
+	attacker = src.attacker
+	used = src.used
+	guarded = src.guarded
+	chip = src.chip
+	hit = src.hit
+	counter = src.counter
+	close = src.close
+	airborne = src.airborne
+	no_damage = src.no_damage
+
+
 ## HitClearSlots: the outcome (+0x1C … +0x28), not the contact geometry.
 func clear() -> void:
 	base_damage = 0

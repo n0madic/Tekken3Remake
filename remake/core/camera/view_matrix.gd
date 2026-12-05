@@ -16,6 +16,13 @@ var h := 500                        ## the GTE projection plane of the frame
 
 ## CameraBuildView: R = Rx(−pitch) · Ry(−yaw) · Rz(−roll), row 1 scaled, t = −R · eye. The
 ## fight camera's roll is always 0, which makes Rz the identity.
+## Another view copied into this one (a state copy, StateCopy).
+func copy_state_from(src: ViewMatrix) -> void:
+	rot = src.rot.duplicate()
+	t = src.t.duplicate()
+	h = src.h
+
+
 static func build(view: CameraView, tables: FightTables) -> ViewMatrix:
 	var m := ViewMatrix.new()
 	m._fill(view, tables, ASPECT)

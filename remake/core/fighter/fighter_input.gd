@@ -43,6 +43,16 @@ class PadWords:
 		for p in 2:
 			_counters[p].resize(16)
 
+	## Another flow's pad words copied into these (a state copy, StateCopy).
+	func copy_state_from(src: PadWords) -> void:
+		physical = src.physical.duplicate()
+		physical_pressed = src.physical_pressed.duplicate()
+		repeat = src.repeat.duplicate()
+		held = src.held.duplicate()
+		pressed = src.pressed.duplicate()
+		connected = src.connected
+		_counters = src._counters.duplicate(true)
+
 	## FUN_8002A014 for one frame: `buttons` are the pads' physical words, `tables` per player the
 	## mapped word of each physical bit. Opposite directions cancel in the mapped word.
 	func read(buttons: PackedInt32Array, tables: Array[PackedInt32Array]) -> void:

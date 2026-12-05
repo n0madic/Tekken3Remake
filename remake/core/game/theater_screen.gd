@@ -17,8 +17,8 @@ const SOUND_MOVE := 0x546C
 const SOUND_OK := 0x4CEB
 const CHOOSE := PadState.CONFIRM
 ## The clear bits naming a shared ending slot: the first name, the second (NAMES in theater_sim).
-static var SHARED_SLOTS := {"0": PackedInt32Array([0x10, 0x80000]), "1": PackedInt32Array([0x800, 0x800]),
-	"2": PackedInt32Array([0x10000, 0x10000]), "3": PackedInt32Array([0x4000, 0x100000])}
+const SHARED_SLOTS := {"0": [0x10, 0x80000], "1": [0x800, 0x800],
+	"2": [0x10000, 0x10000], "3": [0x4000, 0x100000]}
 enum Focus { LIST, EXIT, SWITCH, DISC, BGM }
 enum Choice { NONE, PLAY, EXIT = 4, DISC = 5 }
 
@@ -69,10 +69,10 @@ func movie_name(i: int) -> String:
 	var name := str(e["name"])
 	if not g.data.theater_names.has(name):
 		return name
-	var pair: PackedInt32Array = SHARED_SLOTS[name]
+	var pair: Array = SHARED_SLOTS[name]
 	var c := g.progress.cleared
 	var second := g.progress.cleared2 if name in ["1", "2"] else c
-	var which := (1 if c & pair[0] else 0) | (2 if second & pair[1] else 0)
+	var which := (1 if c & (pair[0] as int) else 0) | (2 if second & (pair[1] as int) else 0)
 	if which == 0:
 		return ""
 	var names: Array = g.data.theater_names[name]

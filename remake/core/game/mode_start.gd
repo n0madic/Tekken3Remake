@@ -7,12 +7,12 @@ extends RefCounted
 ## FUN_800DB4E4: the mode overlay each mode needs (arcade 0, practice 1, force 2, volley 3).
 const MODE_OVERLAYS := [0, 0, 0, 0, 0, 1, 0, 3, 2]
 ## Per mode the rule bytes 0x800AFF54 … 0x800AFF5C.
-static var FEATURES: Array[PackedInt32Array] = [
-	PackedInt32Array([1, 1, 0, 1, 0, 0, 0, 1, 0]), PackedInt32Array([1, 0, 0, 1, 1, 0, 1, 1, 1]),
-	PackedInt32Array([1, 1, 1, 0, 1, 1, 1, 1, 1]), PackedInt32Array([0, 0, 0, 0, 0, 0, 0, 1, 0]),
-	PackedInt32Array([0, 0, 0, 1, 0, 1, 1, 1, 0]), PackedInt32Array([1, 0, 0, 0, 0, 0, 0, 1, 0]),
-	PackedInt32Array([0, 0, 0, 0, 0, 0, 1, 1, 0]), PackedInt32Array([1, 1, 0, 0, 1, 0, 0, 0, 1]),
-	PackedInt32Array([1, 0, 0, 0, 0, 0, 0, 0, 0]),
+const FEATURES: Array[Array] = [
+	[1, 1, 0, 1, 0, 0, 0, 1, 0], [1, 0, 0, 1, 1, 0, 1, 1, 1],
+	[1, 1, 1, 0, 1, 1, 1, 1, 1], [0, 0, 0, 0, 0, 0, 0, 1, 0],
+	[0, 0, 0, 1, 0, 1, 1, 1, 0], [1, 0, 0, 0, 0, 0, 0, 1, 0],
+	[0, 0, 0, 0, 0, 0, 1, 1, 0], [1, 1, 0, 0, 1, 0, 0, 0, 1],
+	[1, 0, 0, 0, 0, 0, 0, 0, 0],
 ]
 const NO_PICK := 0x58
 const QUICK_CHALLENGE := PadState.START | PadState.L1 | PadState.R1  ## quick select
@@ -94,9 +94,9 @@ static func _mode_rules(g: GameFlow, mode: int) -> bool:
 	var globals := g.globals
 	var tail := true
 	if mode >= 0 and mode < FEATURES.size():
-		var features := FEATURES[mode]
+		var features: Array = FEATURES[mode]
 		for k in features.size():
-			region.put8(0x54 + k, features[k])
+			region.put8(0x54 + k, features[k] as int)
 	match mode:
 		GameMode.ARCADE:
 			_clear_stage_records(region)

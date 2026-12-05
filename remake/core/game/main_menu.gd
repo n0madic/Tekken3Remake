@@ -29,6 +29,21 @@ var chosen := 0                      ## 0x800EC580
 var players := 0                     ## 0x800EC574: the pads that chose
 
 
+## Another flow's main menu copied into this one in place (a state copy, StateCopy): the entries anew,
+## each pointing at the same flow data entry.
+func copy_state_from(src: MainMenu) -> void:
+	entries.clear()
+	for e in src.entries:
+		var shown := Entry.new()
+		shown.entry = e.entry
+		shown.new = e.new
+		entries.append(shown)
+	scroll = src.scroll
+	glow = src.glow
+	chosen = src.chosen
+	players = src.players
+
+
 func cursor() -> int:
 	return g.progress.menu_cursor
 

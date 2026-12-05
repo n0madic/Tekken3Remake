@@ -87,6 +87,23 @@ class SourceState:
 	var depth := 0                 ## +0x28 vertical back-off
 	var lateral := 0               ## +0x2C horizontal back-off
 
+	## Another source state copied into this one in place.
+	func copy_state_from(src: SourceState) -> void:
+		phase = src.phase
+		moved = src.moved
+		cleared_a = src.cleared_a
+		cleared_b = src.cleared_b
+		frames = src.frames
+		angle = src.angle
+		speed = src.speed
+		pitch = src.pitch
+		pitch_target = src.pitch_target
+		pitch_step = src.pitch_step
+		error = src.error
+		depth_step = src.depth_step
+		depth = src.depth
+		lateral = src.lateral
+
 var byte_cut := CAMERA_BYTE_CUT   ## the move camera byte that cancels a cinematic camera
 var fight: FightState
 var t: FightTables
@@ -199,6 +216,90 @@ func _init(fight_state: FightState) -> void:
 	for i in 2:
 		targets.append(PackedInt32Array([0, 0, 0, 0]))
 		prev_targets.append(PackedInt32Array([0, 0, 0, 0]))
+
+
+## Another fight's camera copied into this one in place (a state copy, StateCopy); the framing shape
+## and the tables are configuration, the hit script and the thrower's move shared data.
+func copy_state_from(src: CameraDirector, memo: StateCopy) -> void:
+	view.copy_state_from(src.view)
+	h = src.h
+	h_min = src.h_min
+	h_max = src.h_max
+	stream_rescale = src.stream_rescale
+	overhead = src.overhead
+	sources = src.sources.duplicate(true)
+	for i in source_state.size():
+		source_state[i].copy_state_from(src.source_state[i])
+	weights = src.weights.duplicate()
+	prev_weights = src.prev_weights.duplicate()
+	height_term = src.height_term
+	targets = src.targets.duplicate(true)
+	prev_targets = src.prev_targets.duplicate(true)
+	state = src.state
+	enabled = src.enabled
+	intro_timer = src.intro_timer
+	cinematic = src.cinematic
+	thrower = src.thrower
+	side = src.side
+	wait = src.wait
+	count = src.count
+	count_total = src.count_total
+	throw_player = src.throw_player
+	switch_mode = src.switch_mode
+	hit_count = src.hit_count
+	hit_total = src.hit_total
+	cam_script = src.cam_script
+	script_kind = src.script_kind
+	choice_index = src.choice_index
+	script_move = src.script_move
+	preset_pitch = src.preset_pitch
+	preset_yaw = src.preset_yaw
+	stream = src.stream
+	stream_frames = src.stream_frames
+	stream_frame = src.stream_frame
+	mirror = src.mirror
+	stream_origin = src.stream_origin.duplicate()
+	stream_restart = src.stream_restart
+	skip_side = src.skip_side
+	stream_sample = src.stream_sample.duplicate()
+	hit_script = src.hit_script
+	hit_point = src.hit_point.duplicate()
+	intro_base = src.intro_base.duplicate()
+	intro_length = src.intro_length
+	intro_index = src.intro_index
+	intro_counter = src.intro_counter
+	winner_style = src.winner_style
+	round_end_fighter = memo.fighter(src.round_end_fighter)
+	winner_a = src.winner_a.duplicate()
+	winner_b = src.winner_b.duplicate()
+	winner_drift = src.winner_drift.duplicate()
+	loser = src.loser.duplicate()
+	loser_height = src.loser_height
+	loser_yaw = src.loser_yaw
+	replay_on = src.replay_on
+	replay_reset = src.replay_reset
+	replay_distance = src.replay_distance
+	replay_pitch = src.replay_pitch
+	replay_style = src.replay_style
+	replay_yaw = src.replay_yaw
+	replay_swing = src.replay_swing
+	replay_swing_to = src.replay_swing_to
+	replay_track = src.replay_track
+	replay_targets = src.replay_targets.duplicate()
+	reel_stream = src.reel_stream
+	reel_frame = src.reel_frame
+	reel_left = src.reel_left
+	reel_sample = src.reel_sample.duplicate()
+	attract_state = src.attract_state
+	attract_choice = src.attract_choice
+	attract_style = src.attract_style
+	attract_timer = src.attract_timer
+	orbit_kind = src.orbit_kind
+	orbit_frame = src.orbit_frame
+	orbit_yaw = src.orbit_yaw
+	circle_pitch = src.circle_pitch
+	circle_yaw = src.circle_yaw
+	circle_speed = src.circle_speed
 
 
 # ==== director ====================================================================================

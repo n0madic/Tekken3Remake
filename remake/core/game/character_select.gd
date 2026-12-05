@@ -95,6 +95,14 @@ func _init(flow: GameFlow) -> void:
 	ctx.bytes = flow.data.select_context.duplicate()
 
 
+## Another flow's select screen copied into this one in place (a state copy, StateCopy).
+func copy_state_from(src: CharacterSelect) -> void:
+	ctx.copy_from(src.ctx)
+	cells.copy_from(src.cells)
+	sparks.copy_state_from(src.sparks)
+	_spark_sides = src._spark_sides.duplicate()
+
+
 func rec(player: int) -> int:
 	return RECORDS + RECORD_SIZE * player
 

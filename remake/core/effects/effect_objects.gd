@@ -67,6 +67,34 @@ class Obj:
 	func position() -> PackedInt32Array:
 		return PackedInt32Array([x, y, z])
 
+	## Another object copied into this one in place (a state copy, StateCopy).
+	func copy_state_from(src: Obj) -> void:
+		type = src.type
+		flags = src.flags
+		state = src.state
+		model = src.model
+		pitch = src.pitch
+		yaw = src.yaw
+		speed = src.speed
+		vx = src.vx
+		vy = src.vy
+		vz = src.vz
+		x = src.x
+		y = src.y
+		z = src.z
+		px = src.px
+		py = src.py
+		pz = src.pz
+		a = src.a
+		b = src.b
+		c = src.c
+		d = src.d
+		clut = src.clut
+		tpage = src.tpage
+		uv = src.uv
+		uv_table = src.uv_table
+		gone = src.gone
+
 ## Quad models of the objects (the executable's small models at 0x800254xx–0x800259xx).
 enum Model { NONE, SPARK, GLOW, GLOW_RISE, EMBER, FIREBALL_A, FIREBALL_B, SMOKE, FLAME_A, FLAME_B,
 	FLOOR_FIRE, CLOUD, BURN, BURN_GON, POWER_SPARK, GAS_A, GAS_B, BALL }

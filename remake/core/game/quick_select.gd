@@ -49,6 +49,11 @@ enum {
 var ctx := ByteBlock.new(SIZE)
 
 
+## Another flow's quick select copied into this one in place (a state copy, StateCopy).
+func copy_state_from(src: QuickSelect) -> void:
+	ctx.copy_from(src.ctx)
+
+
 func mode() -> int:
 	return ctx.u32(0)
 

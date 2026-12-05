@@ -66,6 +66,22 @@ class VsObject:
 	var facing := 0                  ## portraits: 1 mirrored
 	var picture := 0                 ## portraits: the side's big picture (attribute & 0x1F)
 
+	func copy() -> VsObject:
+		var o := VsObject.new()
+		o.kind = kind
+		o.x = x
+		o.y = y
+		o.dx = dx
+		o.dy = dy
+		o.colour = colour
+		o.font = font
+		o.text = text
+		o.arg = arg
+		o.flags = flags
+		o.facing = facing
+		o.picture = picture
+		return o
+
 	## The position this frame (FUN_80052538: the slide scaled by the frames left).
 	func at(slide: int) -> Vector2i:
 		if slide == 0:
@@ -78,6 +94,17 @@ var background := 0                  ## 0x800B9378: the background id of this sc
 var pictures := PackedInt32Array([0, 0])  ## 0x800B937A: per side, the big picture
 var objects: Array[VsObject] = []
 var shown := false                   ## the screen is drawn this frame (sub-states 2 and 3)
+
+
+## Another flow's VS screen copied into this one in place (a state copy, StateCopy).
+func copy_state_from(src: VsScreen) -> void:
+	slide = src.slide
+	background = src.background
+	pictures = src.pictures.duplicate()
+	objects.clear()
+	for o in src.objects:
+		objects.append(o.copy())
+	shown = src.shown
 
 
 func step() -> void:

@@ -44,7 +44,11 @@ class LookAt:
 	var hold := 0                                   ## +0x12
 
 
-func _init(character: CharacterModel, fighter_tables: FighterTables, pose_tables: PoseTables, solver: PoseSolver) -> void:
+## A body of `character`'s model; without one, a blank body a state copy fills (StateCopy).
+func _init(character: CharacterModel = null, fighter_tables: FighterTables = null, pose_tables: PoseTables = null,
+		solver: PoseSolver = null) -> void:
+	if character == null:
+		return
 	model = character
 	offsets = character.joint_offsets()
 	parents = character.joint_parents()
@@ -100,6 +104,36 @@ func record_copy() -> FighterBody:
 	copy.keep_matrices(self)
 	copy.stick_shown = stick_shown
 	return copy
+
+
+## Another body copied into this one in place (a state copy, StateCopy): the joint frames through the
+## memo, so the frames `joints` and `draw_joints` share stay shared.
+func copy_state_from(src: FighterBody, memo: StateCopy) -> void:
+	model = src.model
+	offsets = src.offsets.duplicate(true)
+	parents = src.parents.duplicate()
+	present = src.present.duplicate()
+	if attachments == null:
+		attachments = AttachmentDynamics.new()
+	attachments.copy_state_from(src.attachments, memo.solver)
+	root_mat = src.root_mat.duplicate()
+	root = memo.joint_frame(src.root)
+	joints = memo.joint_frames(src.joints)
+	draw_joints = memo.joint_frames(src.draw_joints)
+	stick_shown = src.stick_shown
+	local_mats = src.local_mats.duplicate(true)
+	prev_local_mats = src.prev_local_mats.duplicate(true)
+	blend_delta = src.blend_delta.duplicate(true)
+	attach_local = src.attach_local.duplicate(true)
+	pose_vector = src.pose_vector.duplicate()
+	decoded_root_dy = src.decoded_root_dy
+	look_at.current = src.look_at.current.duplicate()
+	look_at.target = src.look_at.target.duplicate()
+	look_at.active = src.look_at.active
+	look_at.snap = src.look_at.snap
+	look_at.hold = src.look_at.hold
+	ogre_sway = src.ogre_sway
+	gon_gaze = src.gon_gaze
 
 
 func scale_base() -> int:

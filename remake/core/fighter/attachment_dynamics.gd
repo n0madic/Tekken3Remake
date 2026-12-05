@@ -51,7 +51,11 @@ var target_yaw := 0                         ## +0x1388
 var target_pitch := 0                       ## +0x138C
 
 
-func _init(fighter_tables: FighterTables, poses: PoseTables, pose_solver: PoseSolver, model: CharacterModel) -> void:
+## The dynamics of `model`'s attachments; without a model, a blank one a state copy fills (StateCopy).
+func _init(fighter_tables: FighterTables = null, poses: PoseTables = null, pose_solver: PoseSolver = null,
+		model: CharacterModel = null) -> void:
+	if model == null:
+		return
 	tables = fighter_tables
 	pose_tables = poses
 	solver = pose_solver
@@ -61,6 +65,21 @@ func _init(fighter_tables: FighterTables, poses: PoseTables, pose_solver: PoseSo
 		rest.append(part.rest if part.rest.size() == 3 else PackedInt32Array([0, 0, 0]))
 		records.append(part.dynamics)
 		local.append(Fx.identity())
+
+
+## Another body's attachment dynamics copied into these (a state copy, StateCopy): the tables are
+## shared, the solver is the destination simulation's own `pose_solver`.
+func copy_state_from(src: AttachmentDynamics, pose_solver: PoseSolver) -> void:
+	tables = src.tables
+	solver = pose_solver
+	pose_tables = src.pose_tables
+	slot = src.slot
+	rest = src.rest.duplicate(true)
+	records = src.records.duplicate(true)
+	local = src.local.duplicate(true)
+	started = src.started.duplicate()
+	target_yaw = src.target_yaw
+	target_pitch = src.target_pitch
 
 
 ## The local rotation of attachment `i` this frame. `parent` is its parent joint (this frame),

@@ -64,6 +64,14 @@ func _init(fight_state: FightState, move_system: MoveSystem) -> void:
 	cand_mark.resize(MAX_CANDIDATES)
 
 
+## Another fight's AI machinery copied into this one in place (a state copy, StateCopy): the candidate
+## table here, each build's own state in its override.
+func copy_state_from(src: CpuMachinery, _memo: StateCopy) -> void:
+	cand_target = src.cand_target.duplicate()
+	cand_row = src.cand_row.duplicate(true)
+	cand_mark = src.cand_mark.duplicate()
+
+
 ## The round's reset: each build's own.
 @abstract func init_round() -> void
 

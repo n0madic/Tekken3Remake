@@ -42,6 +42,20 @@ func copy() -> CameraView:
 	return c
 
 
+## Another view copied into this one in place (a state copy, StateCopy).
+func copy_state_from(src: CameraView) -> void:
+	pitch = src.pitch
+	yaw = src.yaw
+	roll = src.roll
+	x = src.x
+	y = src.y
+	z = src.z
+	h = src.h
+	cut = src.cut
+	half_width = src.half_width
+	half_height = src.half_height
+
+
 func equals(other: CameraView) -> bool:
 	return pitch == other.pitch and yaw == other.yaw and roll == other.roll and x == other.x and y == other.y \
 		and z == other.z and h == other.h

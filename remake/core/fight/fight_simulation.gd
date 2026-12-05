@@ -73,6 +73,27 @@ func _init(fight_content: FightContent, fight_setup: FightSetup, rules: RuleSet)
 		start_vs(fight_setup)
 
 
+## Another simulation's state copied into this one in place (a state copy, StateCopy; GameFlow's
+## copy calls it). The parts keep their configuration; the frame's events are not copied (each step
+## clears them first).
+func copy_state_from(src: FightSimulation, memo: StateCopy) -> void:
+	memo.solver = animation.solver
+	fight.copy_state_from(src.fight, memo)
+	loads = src.loads
+	model_loads = src.model_loads.duplicate()
+	pads.copy_state_from(src.pads)
+	view.copy_state_from(src.view)
+	fighter_view.copy_state_from(src.fighter_view)
+	main_state = src.main_state
+	state_timer = src.state_timer
+	finished = src.finished
+	exit_requested = src.exit_requested
+	key_tables = src.key_tables.duplicate(true)
+	camera.copy_state_from(src.camera, memo)
+	ai.copy_state_from(src.ai, memo)
+	cpu.copy_state_from(src.cpu, memo)
+
+
 ## The simulation's parts, which the arcade's simulation replaces (`core/arcade/`).
 func _make_parts() -> void:
 	moves = MoveSystem.new(fight)

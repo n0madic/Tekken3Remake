@@ -31,6 +31,17 @@ class Spark:
 	var brightness := 0             ## +0xC
 	var fade := 0                   ## +0x10
 
+	## Another spark copied into this one in place.
+	func copy_state_from(src: Spark) -> void:
+		active = src.active
+		started = src.started
+		x = src.x
+		y = src.y
+		first_y = src.first_y
+		start = src.start
+		brightness = src.brightness
+		fade = src.fade
+
 
 var sparks: Array[Spark] = []
 var portrait_width := 0
@@ -44,6 +55,15 @@ func _init(width: int, brightness: int, fade: int) -> void:
 	fade_min = fade
 	for i in COUNT:
 		sparks.append(Spark.new())
+
+
+## Another screen's sparks copied into these in place (a state copy, StateCopy).
+func copy_state_from(src: SelectSparks) -> void:
+	for i in sparks.size():
+		sparks[i].copy_state_from(src.sparks[i])
+	portrait_width = src.portrait_width
+	start_brightness = src.start_brightness
+	fade_min = src.fade_min
 
 
 func clear() -> void:

@@ -35,12 +35,15 @@ const FORCE_GROUP_WORDS := 15
 
 var records: Array[AiRecord] = []
 var ai_self: FighterState:           ## 0x800AFF24: the fighter being driven (in the mode region)
+	get:
+		return _ai_self
 	set(v):
-		ai_self = v
+		_ai_self = v
 		fight.region.put32(ModeRegion.AI_SELF, FighterState.address(v.index))
 var ai_opp: FighterState             ## 0x800A8B44: its target
 var multi := 0                       ## 0x8009F6A4: team, survival or Tekken Force: odd slots think every other frame
 var force_timers := PackedInt32Array([-1, -1, -1, -1])   ## 0x8009F6A8 (Tekken Force)
+var _ai_self: FighterState
 
 
 func _init(fight_state: FightState, move_system: MoveSystem) -> void:
@@ -48,6 +51,18 @@ func _init(fight_state: FightState, move_system: MoveSystem) -> void:
 	step_buttons = PackedInt32Array([PadState.SQUARE, PadState.TRIANGLE, PadState.CROSS, PadState.CIRCLE])
 	for i in 3:
 		records.append(AiRecord.new())
+
+
+func copy_state_from(src: CpuMachinery, memo: StateCopy) -> void:
+	super(src, memo)
+	var s := src as CpuOpponent
+	for i in records.size():
+		records[i].copy_state_from(s.records[i], memo)
+		memo.put(s.records[i], records[i])
+	_ai_self = memo.fighter(s._ai_self)       # the mode region, copied already, holds its address
+	ai_opp = memo.fighter(s.ai_opp)
+	multi = s.multi
+	force_timers = s.force_timers.duplicate()
 
 
 func record(f: FighterState) -> AiRecord:

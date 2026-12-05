@@ -124,6 +124,15 @@ var marker_points: Array[PackedInt32Array] = [PackedInt32Array([0, 0, 0]), Packe
 	PackedInt32Array([0, 0, 0]), PackedInt32Array([0, 0, 0])]   ## the hit markers' world points
 
 
+## Another flow's practice state copied into this one in place (a state copy, StateCopy): the fight
+## records each frame's pad words here in every mode.
+func copy_state_from(src: PracticeMode) -> void:
+	s.copy_from(src.s)
+	guide_wait = src.guide_wait.duplicate()
+	pads = src.pads.duplicate()
+	marker_points = src.marker_points.duplicate(true)
+
+
 ## Several byte fields at once: offset, value, offset, value …
 func _puts(pairs: Array[int]) -> void:
 	for i in range(0, pairs.size(), 2):

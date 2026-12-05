@@ -19,6 +19,15 @@ var point_z := 0                   ## 0x800AE0E0
 
 
 ## FUN_8006CB40 (the round start): the backdrop straight again.
+## Another fight's panorama turn copied into this one (a state copy, StateCopy).
+func copy_state_from(src: BackdropTurn) -> void:
+	angle = src.angle
+	prev_yaw = src.prev_yaw
+	yaw = src.yaw
+	point_x = src.point_x
+	point_z = src.point_z
+
+
 func reset() -> void:
 	angle = 0
 

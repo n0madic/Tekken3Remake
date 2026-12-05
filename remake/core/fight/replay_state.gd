@@ -45,22 +45,26 @@ class Frame:
 
 	func copy() -> Frame:
 		var out := Frame.new()
-		out.pose_move = pose_move
-		out.blend_src = blend_src
-		out.blend_dst = blend_dst
-		out.root = root.duplicate()
-		out.pos = pos.duplicate()
-		out.angles = angles.duplicate()
-		out.hands = hands.duplicate()
-		out.levels = levels.duplicate()
-		out.src_frame = src_frame
-		out.dst_frame = dst_frame
-		out.pose_frame = pose_frame
-		out.blend_frames = blend_frames
-		out.wings = wings
-		out.power = power
-		out.blend_bits = blend_bits
+		out.copy_state_from(self)
 		return out
+
+	## Another frame copied into this one in place.
+	func copy_state_from(src: Frame) -> void:
+		pose_move = src.pose_move
+		blend_src = src.blend_src
+		blend_dst = src.blend_dst
+		root = src.root.duplicate()
+		pos = src.pos.duplicate()
+		angles = src.angles.duplicate()
+		hands = src.hands.duplicate()
+		levels = src.levels.duplicate()
+		src_frame = src.src_frame
+		dst_frame = src.dst_frame
+		pose_frame = src.pose_frame
+		blend_frames = src.blend_frames
+		wings = src.wings
+		power = src.power
+		blend_bits = src.blend_bits
 
 var stage := 0x17                   ## 0x8009C040 (ReplayInit(0) sets 0x17)
 var mode := RECORDING               ## 0x8009C050
@@ -87,6 +91,37 @@ func _init() -> void:
 		var r := PackedByteArray()
 		r.resize(0x24)
 		balls.append(r)
+
+
+## Another fight's replay copied into this one in place (a state copy, StateCopy). The recorded ring
+## is copied only where a mispredicted frame can have written it: the source has stepped past the
+## first such frame, so they lie within RING_WINDOW slots of its recording slot, or from slot 0 on
+## when a predicted round start reset the ring. The sounds (written ahead of the recording slot),
+## the saved live state and the effect log are copied whole; Tekken Ball's ring is not (VS only).
+func copy_state_from(src: ReplayState) -> void:
+	stage = src.stage
+	mode = src.mode
+	bank = src.bank
+	record = src.record
+	play = src.play
+	mark = src.mark
+	sound_delay = src.sound_delay
+	skip = src.skip
+	recorded = src.recorded
+	sounds = src.sounds.duplicate()
+	var window := StateCopy.RING_WINDOW
+	for p in 2:
+		saved[p].copy_state_from(src.saved[p])
+		var mine: Array = frames[p]
+		var theirs: Array = src.frames[p]
+		for k in range(-window, window + 1):
+			var i := posmod(src.record + k, FRAMES)
+			(mine[i] as Frame).copy_state_from(theirs[i] as Frame)
+		# The slots from 0 the window around the recording slot did not cover.
+		for i in window + 1:
+			if absi(i - src.record) > window and absi(i + FRAMES - src.record) > window:
+				(mine[i] as Frame).copy_state_from(theirs[i] as Frame)
+	effect_log.copy_state_from(src.effect_log)
 
 
 ## ReplayInit(0) at a mode start: the replay's stage word; started from the attract

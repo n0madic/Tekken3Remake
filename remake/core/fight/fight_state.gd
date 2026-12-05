@@ -208,6 +208,118 @@ func _init(fight_tables: FightTables, fight_rules: RuleSet) -> void:
 		segment_end1.append(PackedInt32Array([0, 0, 0]))
 
 
+## Another fight's state copied into this one in place (StateCopy has the rules). Tekken Ball's and
+## Tekken Force's states are not copied: netplay plays VS MODE only.
+func copy_state_from(src: FightState, memo: StateCopy) -> void:
+	assert(src.ball == null and src.force == null, "state copy: Tekken Ball and Tekken Force are not copied")
+	ball = null
+	force = null
+	region.copy_from(src.region)
+	progress.copy_from(src.progress)
+	for i in fighters.size():
+		fighters[i].copy_state_from(src.fighters[i], memo)
+	count = src.count
+	slots = src.slots
+	vblank = src.vblank
+	round_time_option = src.round_time_option
+	human_mask = src.human_mask
+	hud_shown = src.hud_shown
+	hud_bars = src.hud_bars.duplicate(true)
+	hud_wins_seen = src.hud_wins_seen.duplicate()
+	stage = src.stage
+	stage_cached = src.stage_cached
+	backdrop.copy_state_from(src.backdrop)
+	music = src.music
+	round_state = src.round_state
+	round_counter = src.round_counter
+	round_frame = src.round_frame
+	round_frame_seen = src.round_frame_seen
+	rounds_played = src.rounds_played
+	timer = src.timer
+	result_flags = src.result_flags
+	rounds_to_win = src.rounds_to_win
+	max_rounds = src.max_rounds
+	input_mode = src.input_mode.duplicate()
+	freeze = src.freeze
+	undrawn_mask = src.undrawn_mask
+	paused_player = src.paused_player
+	no_damage = src.no_damage
+	ko_started = src.ko_started
+	replay_playing = src.replay_playing
+	throw_count = src.throw_count
+	blend_enabled = src.blend_enabled
+	pause_request = src.pause_request
+	pause_shown = src.pause_shown
+	pause_close = src.pause_close
+	pause_cursor = src.pause_cursor
+	pause_page = src.pause_page
+	pause_delay = src.pause_delay
+	command_cursor = src.command_cursor.duplicate()
+	command_offset = src.command_offset.duplicate()
+	replay_skip = src.replay_skip
+	replay_request = src.replay_request
+	win_pose_done = src.win_pose_done.duplicate()
+	round_end_hold = src.round_end_hold
+	round_end_done = src.round_end_done
+	timer_stopped = src.timer_stopped
+	practice = src.practice
+	practice_intro = src.practice_intro
+	practice_paused = src.practice_paused
+	counter_forced = src.counter_forced.duplicate()
+	signal_colour = src.signal_colour.duplicate()
+	practice_swap = src.practice_swap
+	tie_choice = src.tie_choice
+	throw_count_seen = src.throw_count_seen
+	camera_phase = src.camera_phase
+	shake_script = src.shake_script
+	shake_pos = src.shake_pos
+	pair_distance = src.pair_distance.duplicate()
+	pair_dx = src.pair_dx.duplicate()
+	pair_dz = src.pair_dz.duplicate()
+	pair_dir = src.pair_dir.duplicate()
+	situation = src.situation.duplicate()
+	step_accum_x = src.step_accum_x.duplicate()
+	step_accum_z = src.step_accum_z.duplicate()
+	tap_previous = src.tap_previous.duplicate()
+	latch_register = src.latch_register
+	script_previous = src.script_previous.duplicate()
+	step_helper_side = src.step_helper_side.duplicate()
+	step_helper_timer = src.step_helper_timer.duplicate()
+	air_frames = src.air_frames.duplicate()
+	bound_ramp = src.bound_ramp.duplicate()
+	bound_ramp_step = src.bound_ramp_step.duplicate()
+	throw_link = src.throw_link
+	prev_roots = src.prev_roots.duplicate(true)
+	blend_hold = src.blend_hold
+	segment_anchor = src.segment_anchor.duplicate(true)
+	segment_end0 = src.segment_end0.duplicate(true)
+	segment_end1 = src.segment_end1.duplicate(true)
+	alt_points = src.alt_points.duplicate()
+	blend_skip = src.blend_skip
+	gon_mouth = src.gon_mouth.duplicate()
+	ogre_phase_x = src.ogre_phase_x
+	ogre_phase_y = src.ogre_phase_y
+	ogre_height = src.ogre_height
+	health_flash = src.health_flash.duplicate()
+	flash_level = src.flash_level.duplicate()
+	save_request = src.save_request
+	replay.copy_state_from(src.replay)
+	effects.copy_state_from(src.effects)
+	display_buffer = src.display_buffer
+	voice_cooldown = src.voice_cooldown.duplicate()
+	damage_voice_timer = src.damage_voice_timer.duplicate()
+	sound_hold = src.sound_hold.duplicate()
+	wooden_sounds = src.wooden_sounds.duplicate()
+	rng.state = src.rng.state
+	camera_rng = src.camera_rng
+	frame_rng = src.frame_rng
+	ai_rng = src.ai_rng
+	ai_difficulty = src.ai_difficulty
+	ai_level = src.ai_level
+	challenger_lock = src.challenger_lock
+	attract = src.attract
+
+
 ## The records that fight (two, three in Tekken Force).
 func active() -> Array[FighterState]:
 	return fighters.slice(0, count)

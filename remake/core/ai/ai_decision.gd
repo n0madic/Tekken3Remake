@@ -27,6 +27,12 @@ func _init(opponent: CpuOpponent) -> void:
 	ai = opponent
 
 
+## The record is the destination's own (CpuOpponent copies the records first).
+func copy_state_from(src: CpuDecision, memo: StateCopy) -> void:
+	super(src, memo)
+	rec = memo.registered((src as AiDecision).rec) as AiRecord
+
+
 ## AiUpdate for CPU fighter `fighter`: (held pad, newly pressed pad).
 func update(fighter: FighterState) -> PackedInt32Array:
 	rec = ai.records[fighter.ai_slot]

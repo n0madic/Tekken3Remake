@@ -145,6 +145,41 @@ func _init(fight_content: FightContent, flow_data: FlowData, fight_rules: RuleSe
 	globals.display_on = 1
 
 
+## The whole state of `other`, a flow built from equal content, flow data and rules, copied into
+## this one (rollback netplay: the live flow takes the confirmed flow's state, then steps again).
+## Covers what VS MODE reaches (StateCopy has the rules); the screens of the other modes are left
+## as they are. Configuration (movies, callables, the save and card hooks) is this flow's own, as
+## are the outputs every step clears first (pictures, fades, texts, movie, save and quit requests).
+func copy_state_from(other: GameFlow) -> void:
+	# A frame that waits for a movie returns before it clears its outputs, and the attract
+	# demonstration's performance is not copied: neither happens in VS MODE.
+	assert(not other.movie_blocking and other.performance == null, "state copy: outside VS MODE")
+	var memo := StateCopy.new(other.fight, fight)
+	state = other.state
+	sub = other.sub
+	movie = other.movie
+	movie_result = other.movie_result
+	movie_blocking = other.movie_blocking
+	music_countdown = other.music_countdown
+	loader_queue = other.loader_queue.duplicate(true)
+	loader_target = other.loader_target
+	slots = other.slots.duplicate()
+	key_tables = other.key_tables.duplicate(true)
+	escape_pressed = other.escape_pressed
+	_performance_count = other._performance_count
+	title_kind = other.title_kind
+	enbu_kind = other.enbu_kind
+	presents_level = other.presents_level     # set by the transition screen only
+	globals.copy_state_from(other.globals)
+	sim.copy_state_from(other.sim, memo)
+	menu.copy_state_from(other.menu)
+	quick.copy_state_from(other.quick)
+	select.copy_state_from(other.select)
+	practice.copy_state_from(other.practice)
+	vs_screen.copy_state_from(other.vs_screen)
+	match_flow.copy_state_from(other.match_flow)
+
+
 ## One frame of the main loop with the pads' physical buttons.
 func step(buttons: PackedInt32Array) -> void:
 	if movie_blocking:

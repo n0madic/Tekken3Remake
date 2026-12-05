@@ -34,6 +34,12 @@ func _init(flow: GameFlow) -> void:
 	ogre = OgreScene.new(flow)
 
 
+## Another flow's match copied into this one (a state copy, StateCopy): nothing to copy outside the
+## Ogre scene, which plays in the arcade only.
+func copy_state_from(src: MatchFlow) -> void:
+	assert(src.ogre.events.is_empty() and ogre.events.is_empty(), "state copy: the Ogre scene is not copied")
+
+
 ## FUN_80051204: the mode (or a challenger) asks for quick select.
 func quick_select() -> bool:
 	return g.region.u32(0x5C) & QUICK_BYTES != 0

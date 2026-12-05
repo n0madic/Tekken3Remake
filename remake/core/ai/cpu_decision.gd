@@ -55,6 +55,20 @@ func _init(opponent: CpuMachinery) -> void:
 
 
 ## The held and the newly pressed pad words of CPU fighter `fighter` for one frame: each build's own.
+## Another fight's decision context copied into this one in place (a state copy, StateCopy).
+func copy_state_from(src: CpuDecision, memo: StateCopy) -> void:
+	f = memo.fighter(src.f)
+	o = memo.fighter(src.o)
+	sm = src.sm
+	om = src.om
+	my_first = src.my_first
+	my_last = src.my_last
+	my_frame = src.my_frame
+	op_first = src.op_first
+	op_last = src.op_last
+	op_frame = src.op_frame
+
+
 @abstract func update(fighter: FighterState) -> PackedInt32Array
 
 
