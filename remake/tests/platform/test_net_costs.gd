@@ -1,8 +1,8 @@
 extends TestSuite
 ## NetCosts: a session's costs replace those it measured; the file round trip (a missing or broken
-## file reads as nothing measured); HELLO's prediction is the least of the self-test's and what
-## the costs afford; NetRollback's fight-frame means; NetPlay reads, keeps and writes them, and
-## `--fresh` neither reads nor writes.
+## file reads as nothing measured, a write cut off leaves the previous one: SaveStore's temporary
+## file); HELLO's prediction is the least of the self-test's and what the costs afford; NetPlay
+## reads, keeps and writes them, and `--fresh` neither reads nor writes.
 
 const DIR := "user://test_net_costs_%d"
 
@@ -22,13 +22,20 @@ func test_file() -> void:
 	var path := dir + "/costs.json"
 	var missing := NetCosts.read(path)
 	expect_equal([missing.step_ms, missing.copy_ms], [0.0, 0.0], "no file: nothing measured")
-	expect_equal(_costs(2.42, 2.94).write(path), OK, "written, its folder made")
+	expect(_costs(2.42, 2.94).write(path), "written, its folder made")
+	expect(not FileAccess.file_exists(path + SaveStore.TEMPORARY_SUFFIX), "through a temporary file, renamed")
 	var back := NetCosts.read(path)
 	expect_equal([back.step_ms, back.copy_ms], [2.42, 2.94], "read back")
+	# A write cut off before its rename: a complete temporary file is the newest, a partial one is not.
+	_store(path + SaveStore.TEMPORARY_SUFFIX, "{\"step_ms\": 3.25, \"copy_ms\": 2.19}")
+	var newest := NetCosts.read(path)
+	expect_equal([newest.step_ms, newest.copy_ms], [3.25, 2.19], "the complete temporary file first")
+	_store(path + SaveStore.TEMPORARY_SUFFIX, "{\"step_ms\": 3.")
+	var kept := NetCosts.read(path)
+	expect_equal([kept.step_ms, kept.copy_ms], [2.42, 2.94], "a partial one: the previous file")
+	DirAccess.remove_absolute(path + SaveStore.TEMPORARY_SUFFIX)
 	for text: String in ["not json", "[1, 2]", "{\"step_ms\": \"x\", \"copy_ms\": -3}"]:
-		var f := FileAccess.open(path, FileAccess.WRITE)
-		f.store_string(text)
-		f.close()
+		_store(path, text)
 		var broken := NetCosts.read(path)
 		expect_equal([broken.step_ms, broken.copy_ms], [0.0, 0.0], "'%s': nothing measured" % text)
 	DirAccess.remove_absolute(path)
@@ -43,24 +50,6 @@ func test_prediction() -> void:
 	expect_equal(_costs(1.5, 0.0).prediction(bench), 3, "a step alone: the self-test's copy, (8 − 0.5) / 1.5 − 2")
 	expect_equal(_costs(0.5, 0.2).prediction(bench), 5, "cheaper sessions never raise the self-test's")
 	expect_equal(_costs(1.5, 1.0).prediction(null), 0, "no self-test: no prediction")
-
-
-func test_fight_frame_means() -> void:
-	var r := NetRollback.new(NetSession.new(LoopbackTransport.pair(LoopbackTransport.Link.new())[0], true,
-		NetProtocol.Hello.new(), NetProtocol.Start.new()), null)
-	for i in NetRollback.CALIBRATE_STEPS - 1:
-		r.fight_step_usec.append(2000)
-	for i in NetRollback.CALIBRATE_COPIES - 1:
-		r.fight_copy_usec.append(3000)
-	var few := r.costs()
-	expect_equal([few.step_ms, few.copy_ms], [0.0, 0.0], "too few samples: not measured")
-	r.fight_step_usec.append(2600)
-	r.fight_copy_usec.append(3000)
-	var c := r.costs()
-	expect(is_equal_approx(c.step_ms, 2.002), "the steps' mean (%f)" % c.step_ms)
-	expect(is_equal_approx(c.copy_ms, 3.0), "the copies' mean (%f)" % c.copy_ms)
-	expect(r.summary().ends_with("fights: 300 steps avg 2.00 ms p90 2.00 ms p99 2.00 ms, 20 copies avg 3.00 ms p99 3.00 ms"),
-		"the summary's costs are the fight frames' (%s)" % r.summary())
 
 
 func test_net_play() -> void:
@@ -88,6 +77,12 @@ func test_net_play() -> void:
 	expect_equal(fresh.prediction(), 0, "the run's own sessions still count")
 	for n: NetPlay in [net, next, fresh]:
 		n.free()
+
+
+static func _store(path: String, text: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
 
 
 static func _costs(step: float, copy: float) -> NetCosts:

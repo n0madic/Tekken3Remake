@@ -62,8 +62,8 @@ func test_vs_session_with_rollback() -> void:
 		expect(side.session.window >= 1 and side.session.window <= r.ceiling,
 			"%s: the calibrated window %d within 1 and the ceiling %d" % [who, side.session.window, r.ceiling])
 		expect(r.loads_left_out > 0, "%s left the fight's load frames out of the samples" % who)
-		expect(r.costs().step_ms > 0.0 and not r.fight_copy_usec.is_empty(),
-			"%s measured its fight frames: %d steps, %d copies" % [who, r.fight_step_usec.size(), r.fight_copy_usec.size()])
+		expect(r.costs().step_ms > 0.0 and r.fight_copies.count > 0,
+			"%s measured its fight frames: %d steps, %d copies" % [who, r.fight_steps.count, r.fight_copies.count])
 		expect_equal(r.drifts, 0, "%s: the live flow never drifted from the confirmed one" % who)
 		_expect_replay(side)
 		Log.info("test_net_rollback: " + r.summary())
@@ -190,9 +190,7 @@ func _tick(side: Peer) -> void:
 		for items: Array in side.catch_up.correct(r.corrected_first, r.corrected_events):
 			_hear(side, items)
 	if r.new_frame:
-		var items := r.live.sim.events.items
-		side.catch_up.presented(s.frame - 1, items)
-		_hear(side, items)
+		_hear(side, side.catch_up.present(s.frame - 1, r.live.sim.events.items))
 		if side.corrupt_live_at >= 0 and s.frame >= side.corrupt_live_at:
 			r.live.fight.rng.state += 1
 			side.corrupt_live_at = -1

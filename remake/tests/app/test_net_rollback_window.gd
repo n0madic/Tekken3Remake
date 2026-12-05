@@ -1,7 +1,8 @@
 extends TestSuite
 ## NetRollback's window from the session's own costs: the calibration (NetBench.affordable for the
 ## mean step and copy) between the session's cover and the ceiling, the ceiling lowered by repeated
-## overruns (below the cover too), and no calibration while the window is 0.
+## overruns (below the cover too), and no calibration while the window is 0; the samples are fight
+## frames', load frames aside, and the session's costs and statistics are every fight frame's.
 
 
 func test_calibrated() -> void:
@@ -54,6 +55,39 @@ func test_no_calibration_without_prediction() -> void:
 	r.copy_usec = _samples(30, 500)
 	r._calibrate()
 	expect_equal(r.session.window, 0, "the window 0 stays")
+
+
+func test_samples_are_fight_frames() -> void:
+	var r := _rollback(4)
+	r._count_step(500, false, false)
+	r._count_copy(400, false)
+	expect_equal([r.step_usec.size(), r.copy_usec.size(), r.fight_steps.count, r.fight_copies.count], [0, 0, 0, 0],
+		"a menu's frames are no sample")
+	expect_equal(r.last_step_usec, 500, "but the latest step for --stats")
+	r._count_step(700, true, false)
+	r._count_copy(600, true)
+	expect_equal([r.step_usec, r.copy_usec], [PackedInt32Array([700]), PackedInt32Array([600])], "a fight's are")
+	expect_equal([r.fight_steps.count, r.fight_copies.count], [1, 1], "and the session's costs count them")
+	r._count_step(9000, true, true)
+	expect_equal([r.step_usec.size(), r.fight_steps.count, r.loads_left_out, r.last_step_usec], [1, 1, 1, 700],
+		"a load frame is left out")
+
+
+func test_fight_frame_means() -> void:
+	var r := _rollback(4)
+	for i in NetRollback.CALIBRATE_STEPS - 1:
+		r.fight_steps.add(2000)
+	for i in NetRollback.CALIBRATE_COPIES - 1:
+		r.fight_copies.add(3000)
+	var few := r.costs()
+	expect_equal([few.step_ms, few.copy_ms], [0.0, 0.0], "too few samples: not measured")
+	r.fight_steps.add(2600)
+	r.fight_copies.add(3000)
+	var c := r.costs()
+	expect(is_equal_approx(c.step_ms, 2.002), "the steps' mean (%f)" % c.step_ms)
+	expect(is_equal_approx(c.copy_ms, 3.0), "the copies' mean (%f)" % c.copy_ms)
+	expect(r.summary().ends_with("fights: 300 steps avg 2.00 ms p90 2.00 ms p99 2.00 ms, 20 copies avg 3.00 ms p99 3.00 ms"),
+		"the summary's costs are the fight frames' (%s)" % r.summary())
 
 
 ## A NetRollback over a session whose START gave `window` with a cover of 2 (no flows: only the

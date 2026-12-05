@@ -18,27 +18,29 @@ extends RefCounted
 ##    predicted transition screen; the frames from the misprediction on are the corrected line
 ##    (`corrected_events`, for CatchUpEvents);
 ## 5. a new live frame, unless the pace leaves this tick out, the window is full, the live flow
-##    stands at a predicted transition screen (it waits for the confirmed flow) or this tick's
-##    correction already took TICK_BUDGET_USEC.
+##    stands at a predicted transition screen (it waits for the confirmed flow, a stall like a full
+##    window's: "Waiting for opponent…" shows when the words stop coming) or this tick's correction
+##    already took NetBench.BUDGET_USEC.
 ##
 ## The window follows this session's own costs (the self-test's, HELLO's prediction, are a fight
 ## alone in a thread, before the game renders: a session's steps cost 2 to 8 times as much): every
 ## CALIBRATE_TICKS it is what NetBench.affordable allows for the mean step and copy of the latest
-## samples (a correction's frames average their costs out; the rare dear one is the overruns'
-## business), but never below the session's cover (the delay START chose counts on predicting that
-## many frames: fewer would wait for the other side's words again and again) nor above `ceiling`.
+## fight frames' samples (a correction's frames average their costs out; the rare dear one is the
+## overruns' business; a menu's frames cost less, and a window they allowed would go over budget
+## at the next fight's start and lower the ceiling), but never below the session's cover (the
+## delay START chose counts on predicting that many frames: fewer would wait for the other side's
+## words again and again) nor above `ceiling`.
 ## The ceiling is the window START gave, lowered for good, below the cover too, when corrections go
 ## over budget OVERRUNS_TO_SHRINK times within OVERRUN_TICKS. Frames that load a fight or a model
 ## are no sample, and a correction over budget because of one does not count: they are rare and
 ## dearer than any window can pay for.
 ##
 ## The next session's prediction comes from this one's costs too (NetCosts): the mean step and
-## copy of its fight frames, all of them, load frames aside (`costs`); the statistics at the end
-## are theirs too (the latest samples are the session's last, cheap frames by then).
+## copy of its fight frames, all of them, load frames aside (`costs`, counted in TimeHistograms);
+## the statistics at the end are theirs too (the latest samples are the session's last fight's).
 ##
 ## No Node: the game presents what a tick reports; the tests drive it without a scene.
 
-const TICK_BUDGET_USEC := 8000             ## a correction that takes longer leaves the new frame out
 const OVERRUNS_TO_SHRINK := 3              ## overruns within OVERRUN_TICKS that lower the ceiling by one
 const OVERRUN_TICKS := 60
 const SAMPLES := 600                       ## step and copy times kept for the statistics
@@ -57,6 +59,9 @@ var corrected := false                      ## frames the live flow showed mispr
 var corrected_first := -1                   ## the first frame of the corrected line
 var corrected_events: Array[Array] = []     ## per corrected frame from `corrected_first`: its events
 var corrected_rounds := PackedInt32Array()  ## per corrected frame: the fight's rounds played after it
+## The correction stepped the live flow again. Without, the copy reached its frame: its state is
+## right but its frame's outputs (texts, fades, events) are the mispredicted frame's, not to be shown.
+var restepped := false
 
 # Statistics.
 var rollbacks := 0
@@ -66,10 +71,11 @@ var overruns := 0                           ## corrections over budget (load fra
 var load_overruns := 0                      ## corrections over budget that stepped a load frame
 var loads_left_out := 0                     ## steps that loaded a fight or a model (no sample)
 var ceiling := 0                            ## the most the calibrated window may be
-var step_usec := PackedInt32Array()         ## the latest SAMPLES steps of either flow (the calibration's)
-var copy_usec := PackedInt32Array()         ## the latest SAMPLES copies
-var fight_step_usec := PackedInt32Array()   ## every step of a fight frame in the session
-var fight_copy_usec := PackedInt32Array()   ## every copy of a fight's state in the session
+var step_usec := PackedInt32Array()         ## the latest SAMPLES fight frames' steps, either flow's (the calibration's)
+var copy_usec := PackedInt32Array()         ## the latest SAMPLES copies of a fight's state
+var last_step_usec := 0                     ## the latest step of either flow, whatever its frame (`--stats`)
+var fight_steps := TimeHistogram.new()      ## every step of a fight frame in the session
+var fight_copies := TimeHistogram.new()     ## every copy of a fight's state in the session
 
 var _live_digests: Dictionary[int, int] = {}   ## checkpoint frame → the live flow's digest after it
 var _overrun_ticks := PackedInt32Array()
@@ -98,6 +104,7 @@ func tick(local_word: int, skip: bool) -> void:
 	corrected_first = -1
 	corrected_events = []
 	corrected_rounds = PackedInt32Array()
+	restepped = false
 	_ticks += 1
 	_tick_loaded = false
 	var s := session
@@ -120,9 +127,12 @@ func tick(local_word: int, skip: bool) -> void:
 			return
 		if mismatch >= 0:
 			_correct()
-	if skip or (rollback() and live.state == GameFlow.State.TRANSITION):
+	if rollback() and live.state == GameFlow.State.TRANSITION:
+		s.stall()                           # it waits for the confirmed flow, that is for words
 		return
-	if corrected and Time.get_ticks_usec() - started > TICK_BUDGET_USEC:
+	if skip:
+		return
+	if corrected and Time.get_ticks_usec() - started > NetBench.BUDGET_USEC:
 		overruns += 1
 		if _tick_loaded:
 			load_overruns += 1
@@ -150,22 +160,22 @@ func stats_line() -> String:
 
 ## The statistics for the log at the session's end; the costs are its fight frames'.
 func summary() -> String:
-	var steps := fight_step_usec
-	var copies := fight_copy_usec
+	var steps := fight_steps
+	var copies := fight_copies
 	return "netplay: %s, %d frames, %d rollbacks (deepest %d), %d drifts, %d overruns (%d on loads); fights: %d steps avg %.2f ms p90 %.2f ms p99 %.2f ms, %d copies avg %.2f ms p99 %.2f ms" % [
 		"rollback (window %d of %d)" % [session.window, ceiling] if rollback() else "lockstep", stepped, rollbacks,
-		deepest, drifts, overruns, load_overruns, steps.size(), NetBench.mean_ms(steps), NetBench.fraction_ms(steps, 0.9),
-		NetBench.fraction_ms(steps, 0.99), copies.size(), NetBench.mean_ms(copies), NetBench.fraction_ms(copies, 0.99)]
+		deepest, drifts, overruns, load_overruns, steps.count, steps.mean_ms(), steps.fraction_ms(0.9),
+		steps.fraction_ms(0.99), copies.count, copies.mean_ms(), copies.fraction_ms(0.99)]
 
 
 ## This session's costs for the next HELLO: the mean step and copy of its fight frames, each when
 ## it has as many as a calibration needs (else 0, not measured).
 func costs() -> NetCosts:
 	var c := NetCosts.new()
-	if fight_step_usec.size() >= CALIBRATE_STEPS:
-		c.step_ms = NetBench.mean_ms(fight_step_usec)
-	if fight_copy_usec.size() >= CALIBRATE_COPIES:
-		c.copy_ms = NetBench.mean_ms(fight_copy_usec)
+	if fight_steps.count >= CALIBRATE_STEPS:
+		c.step_ms = fight_steps.mean_ms()
+	if fight_copies.count >= CALIBRATE_COPIES:
+		c.copy_ms = fight_copies.mean_ms()
 	return c
 
 
@@ -179,7 +189,6 @@ static func calibrated(steps: PackedInt32Array, copies: PackedInt32Array, least:
 
 
 ## The flow steps one frame with the session's pads (an Escape on an open pause menu leaves it).
-## A frame that loads a fight or a model is no sample.
 func _step(flow: GameFlow, pads: PackedInt32Array) -> void:
 	if pads[2] != 0 and flow.pause_menu_open():
 		flow.escape_pressed = true
@@ -187,15 +196,27 @@ func _step(flow: GameFlow, pads: PackedInt32Array) -> void:
 	var fighting := flow.state == GameFlow.State.FIGHT
 	var t := Time.get_ticks_usec()
 	flow.step(PackedInt32Array([pads[0], pads[1]]))
-	var usec := Time.get_ticks_usec() - t
-	if _loads(flow) != loads:
+	_count_step(Time.get_ticks_usec() - t, fighting, _loads(flow) != loads)
+	assert(flow.movie_started < 0 and not flow.quit_requested, "netplay: a session never starts a movie nor quits")
+
+
+## A step of `usec`: a frame that loaded a fight or a model is no sample; a fight's frame is one.
+func _count_step(usec: int, fighting: bool, loaded: bool) -> void:
+	if loaded:
 		_tick_loaded = true
 		loads_left_out += 1
-	else:
+		return
+	last_step_usec = usec
+	if fighting:
 		_sample(step_usec, usec)
-		if fighting:
-			fight_step_usec.append(usec)
-	assert(flow.movie_started < 0 and not flow.quit_requested, "netplay: a session never starts a movie nor quits")
+		fight_steps.add(usec)
+
+
+## A copy of `usec`: a fight's state's is a sample.
+func _count_copy(usec: int, fighting: bool) -> void:
+	if fighting:
+		_sample(copy_usec, usec)
+		fight_copies.add(usec)
 
 
 ## The fights and models `flow` has loaded so far.
@@ -245,16 +266,14 @@ func _correct() -> void:
 	var fighting := confirmed.state == GameFlow.State.FIGHT
 	var t := Time.get_ticks_usec()
 	live.copy_state_from(confirmed)
-	var usec := Time.get_ticks_usec() - t
-	_sample(copy_usec, usec)
-	if fighting:
-		fight_copy_usec.append(usec)
+	_count_copy(Time.get_ticks_usec() - t, fighting)
 	_live_digests.clear()
 	rollbacks += 1
 	var to := s.frame
 	deepest = maxi(deepest, to - stepped)
 	for f in range(stepped, to):
 		_step(live, s.live_pads(f))
+		restepped = true
 		_add_corrected(f, live)
 		if (f + 1) % NetSession.CHECKPOINT_INTERVAL == 0:
 			_live_digests[f + 1] = StateDigest.of(live)

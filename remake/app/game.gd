@@ -771,8 +771,10 @@ func _present(outcome: StepOutcome) -> void:
 ## new frame presented. In lockstep a frame comes once both sides' words are there (the session
 ## waits otherwise, and "Waiting for opponent…" shows after NetSession.WAIT_MESSAGE_MS); in rollback
 ## the shown flow runs ahead on predicted words, and a correction presents what its frames played
-## that was not heard (CatchUpEvents) before the new frame, or shows the corrected frame again
-## when there is no new one. An Escape on an open pause menu travels as the word's Escape bit.
+## that was not heard (CatchUpEvents) before the new frame, whose own events go through the journal
+## too, or shows the corrected frame again when there is no new one (when the correction stepped
+## the live flow again: a copy alone leaves the mispredicted frame's outputs, and the screen keeps
+## that frame until the next). An Escape on an open pause menu travels as the word's Escape bit.
 func _net_tick() -> void:
 	_stepped = false
 	var s := Net.session
@@ -786,12 +788,13 @@ func _net_tick() -> void:
 		if _rollback.new_frame:
 			steps += 1
 			_stepped = true
-			if not _rollback.step_usec.is_empty():
-				_step_usec = lerpf(_step_usec, _rollback.step_usec[_rollback.step_usec.size() - 1], 0.05)
-			_present(StepOutcome.new())
+			_step_usec = lerpf(_step_usec, _rollback.last_step_usec, 0.05)
 			if _rollback.rollback():
-				_catch_up.presented(s.frame - 1, flow.sim.events.items)
-		elif _rollback.corrected:
+				# The frame's events the views and the sound get: those a wrong prediction played a
+				# frame or two before stay out (the frame's output, stepped over by the next one).
+				flow.sim.events.items.assign(_catch_up.present(s.frame - 1, flow.sim.events.items))
+			_present(StepOutcome.new())
+		elif _rollback.corrected and _rollback.restepped:
 			_overlays()
 			_show(false)
 		if _net_frames >= 0 and _rollback.stepped >= _net_frames:

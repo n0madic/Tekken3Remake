@@ -17,7 +17,8 @@ const SELF_TEST_MS := 1000                 ## the self-test's stepping time at h
 const KO_FRAME := 300                      ## the fight's frame player 2 is left one point of health
 const ROUND_TIME := 0                      ## the ROUND TIME option: 20 s, so a second round comes soon
 const COPY_EVERY := 7                      ## steps between the timed copies
-const BUDGET_MS := 8.0                     ## what one tick's copy and steps may take (half a 60 Hz frame)
+const BUDGET_USEC := 8000                  ## what one tick's copy and steps may take (half a 60 Hz frame)
+const BUDGET_MS := BUDGET_USEC / 1000.0
 
 var load_usec := 0                         ## the content's and the first fight's loading
 var step_usec := PackedInt32Array()        ## every step's time

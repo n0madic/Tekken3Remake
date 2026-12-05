@@ -340,8 +340,8 @@ func keep_costs(measured: NetCosts) -> void:
 	if not c.take(measured):
 		return
 	Log.info("netplay: this session's fights cost %s here" % c.describe())
-	if costs_path:
-		c.write(costs_path)
+	if costs_path and not c.write(costs_path):
+		Log.warning("netplay: the session costs count for this run only")
 
 
 ## `transport` behind `--net-lag`'s delay and losses, when asked for.

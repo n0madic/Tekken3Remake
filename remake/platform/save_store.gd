@@ -22,7 +22,7 @@ var arcade_records_path := ARCADE_RECORDS_PATH
 
 
 ## The saved progress, or an empty array when there is none (or it is unreadable). A complete
-## temporary file of an interrupted write (see `_write`) is the newest save and is read first.
+## temporary file of an interrupted write (see `write_text`) is the newest save and is read first.
 func load_progress() -> PackedByteArray:
 	for path: String in _candidates(progress_path):
 		var bytes := _read_progress(path)
@@ -34,27 +34,29 @@ func load_progress() -> PackedByteArray:
 ## Writes the progress; returns a memory card result (0 done, 5 error).
 func save_progress(bytes: PackedByteArray) -> int:
 	var text := JSON.stringify({"version": VERSION, "save": Marshalls.raw_to_base64(bytes)}, "\t")
-	return CARD_DONE if _write(progress_path, text) else CARD_ERROR
+	return CARD_DONE if write_text(progress_path, text) else CARD_ERROR
 
 
 func load_settings() -> Dictionary:
-	return _load_document(settings_path)
+	return load_document(settings_path)
 
 
 func save_settings(settings: Dictionary) -> bool:
-	return _write(settings_path, JSON.stringify(settings, "\t"))
+	return write_text(settings_path, JSON.stringify(settings, "\t"))
 
 
 ## The arcade's records, or an empty dictionary when there are none (ArcadeProgress.restore_records).
 func load_arcade_records() -> Dictionary:
-	return _load_document(arcade_records_path)
+	return load_document(arcade_records_path)
 
 
 func save_arcade_records(records: Dictionary) -> bool:
-	return _write(arcade_records_path, JSON.stringify(records, "\t"))
+	return write_text(arcade_records_path, JSON.stringify(records, "\t"))
 
 
-static func _load_document(path: String) -> Dictionary:
+## The JSON object in `path`, or an empty dictionary when there is none (or it does not parse);
+## the complete temporary file of an interrupted `write_text` first.
+static func load_document(path: String) -> Dictionary:
 	for candidate: String in _candidates(path):
 		var d: Variant = _parse(candidate)
 		if d is Dictionary:
@@ -100,7 +102,7 @@ func _read_progress(path: String) -> PackedByteArray:
 ## over `path`, so that an interrupted write (a kill, a power loss, Android suspending the app)
 ## leaves the previous file. Windows removes the old file before it renames: an interruption
 ## between the two leaves the complete temporary file, which the loaders read.
-static func _write(path: String, text: String) -> bool:
+static func write_text(path: String, text: String) -> bool:
 	var temporary := path + TEMPORARY_SUFFIX
 	var f := FileAccess.open(temporary, FileAccess.WRITE)
 	if f == null:

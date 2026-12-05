@@ -3,7 +3,7 @@ extends RefCounted
 ## What a step and a state copy of netplay's flows cost on this device in a session: their means
 ## over its fight frames, where corrections are dearest (NetRollback.costs). The self-test
 ## (NetBench) times a fight alone in a thread before the game renders, and a session's main thread
-## pays 2 to 8 times as much, so NetPlay keeps the latest session's costs in COSTS_PATH and HELLO's
+## pays 2 to 8 times as much, so NetPlay keeps the latest session's costs in PATH and HELLO's
 ## prediction is the least of the self-test's and what these afford (`prediction`). Each is the
 ## latest session's that measured it, never a worst kept for good: a session after a bad one sets
 ## it back. A session in lockstep copies nothing and measures the step alone.
@@ -14,29 +14,25 @@ var step_ms := 0.0                         ## 0: not measured
 var copy_ms := 0.0                         ## 0: not measured
 
 
+## The costs kept in `path` (SaveStore.load_document: an interrupted write's complete temporary
+## file first); none measured when there is no file or it is not theirs.
 static func read(path: String) -> NetCosts:
 	var c := NetCosts.new()
-	if not FileAccess.file_exists(path):
+	var d := SaveStore.load_document(path)
+	if d.is_empty():
+		if FileAccess.file_exists(path):
+			Log.warning("netplay: %s is not the session costs, ignored" % path)
 		return c
-	var json := JSON.new()
-	if json.parse(FileAccess.get_file_as_string(path)) != OK or not json.data is Dictionary:
-		Log.warning("netplay: %s is not the session costs, ignored" % path)
-		return c
-	var d := json.data as Dictionary
 	c.step_ms = _cost(d.get("step_ms"))
 	c.copy_ms = _cost(d.get("copy_ms"))
 	return c
 
 
-func write(path: String) -> Error:
+## Keeps these costs in `path`, its folder made, as SaveStore keeps the saves (a write cut off
+## leaves the previous file); whether they were written.
+func write(path: String) -> bool:
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null:
-		var err := FileAccess.get_open_error()
-		Log.warning("netplay: cannot write the session costs %s (%s)" % [path, error_string(err)])
-		return err
-	f.store_string(JSON.stringify({"step_ms": step_ms, "copy_ms": copy_ms}))
-	return OK
+	return SaveStore.write_text(path, JSON.stringify({"step_ms": step_ms, "copy_ms": copy_ms}))
 
 
 ## A session's costs replace those it measured; whether any changed.

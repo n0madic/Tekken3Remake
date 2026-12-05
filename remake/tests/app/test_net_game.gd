@@ -121,6 +121,11 @@ func test_rollback_session_scene() -> void:
 	expect_equal(_host.frame, _host.confirmed() + _host.window, "the live flow waits at the window's end")
 	var message := game.get("message") as Label
 	expect(message.visible and message.text == tr("NET_WAITING"), "the waiting message shows")
+	for i in PLAY_TICKS:
+		_tick()
+		_client.advance(0)
+		game.call("_net_tick")
+	expect(not message.visible, "the words come again: the message goes")
 	# A predicted end: the live flow stands, the session goes on until the confirmed flow ends it.
 	flow.goto_transition(GameFlow.State.MENU)
 	var frame := _host.frame
@@ -131,6 +136,13 @@ func test_rollback_session_scene() -> void:
 	expect_equal(_host.state, NetSession.State.RUNNING, "no end before the confirmed flow's")
 	expect_equal(_host.frame, frame, "the live flow stands at the transition screen")
 	expect_equal(rollback.stepped, frame, "while the confirmed flow comes up to it")
+	# The words stop while it stands there: the wait shows as at the window's end.
+	for i in STALL_TICKS:
+		_link.now_ms += TICK_MS
+		_now += TICK_MS
+		_host.poll(_now)
+		game.call("_net_tick")
+	expect(message.visible and message.text == tr("NET_WAITING"), "the waiting message shows at the transition screen too")
 	game.free()
 	Net.session = null
 	Net.set_physics_process(true)

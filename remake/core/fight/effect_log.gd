@@ -51,7 +51,6 @@ func _init(entry_count: int, cycle_limit: int) -> void:
 		entries.append(Entry.new())
 
 
-## At a round start: the log starts empty.
 ## Another log copied into this one in place (a state copy, StateCopy).
 func copy_state_from(src: EffectLog) -> void:
 	on = src.on
@@ -65,6 +64,7 @@ func copy_state_from(src: EffectLog) -> void:
 		entries[i].copy_state_from(src.entries[i])
 
 
+## At a round start: the log starts empty.
 func reset() -> void:
 	on = 1
 	frame = 0
