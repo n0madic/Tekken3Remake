@@ -4,9 +4,10 @@ extends RefCounted
 ## (remake-plan.md#netplay). The live flow's frames are presented as they are stepped, some on
 ## predicted words; after a misprediction the frames from the copy on are stepped again, and their
 ## events are presented late, but only those not heard already: an event counts as heard when one
-## with the same kind, fighter, a, b, c and id was presented within WINDOW frames of it (a spark's
-## point and drift move with the correction, its sound does not). What a wrong prediction played
-## stays played.
+## with the same kind, fighter, a, b, c and id was presented as one of the corrected frames within
+## WINDOW frames of it (a spark's point and drift move with the correction, its sound does not; the
+## frames before the correction were right, so what they played is theirs). What a wrong prediction
+## played stays played.
 ##
 ## The music is a state as much as an event: after a correction the corrected line's latest track
 ## and volume requests are made again when they differ from the latest ones presented (a pause
@@ -67,7 +68,7 @@ func correct(first: int, frames: Array[Array]) -> Array[Array]:
 	if frames.is_empty():
 		return result
 	var available: Dictionary[int, PackedInt64Array] = {}
-	for f in range(first - WINDOW, first + frames.size() + WINDOW):
+	for f in range(first, first + frames.size()):
 		if _heard.has(f):
 			available[f] = _heard[f].duplicate()
 	var line: Array = _line.get(first - 1, [null, null])

@@ -192,14 +192,14 @@ func ready(start_digest: int) -> void:
 ## player 2)], then `frame` moves on; empty while the other side's word is missing (a stall) or
 ## outside RUNNING. `local_word` is this tick's pad word (bit 16 Escape); it becomes frame
 ## `frame + delay` the first time that frame is asked for, and is ignored while stalled. Lockstep
-## made of the steps below: `add_local`, `exchange`, `can_step`, `pads`, `set_frame` and
+## (whatever the window) made of the steps below: `add_local`, `exchange`, `pads`, `set_frame` and
 ## `set_stepped`.
 func advance(local_word: int) -> PackedInt32Array:
 	if state != State.RUNNING:
 		return PackedInt32Array()
 	add_local(local_word)
 	exchange()
-	if not can_step(frame):
+	if frame >= confirmed():
 		stall()
 		return PackedInt32Array()
 	var result := pads(frame)

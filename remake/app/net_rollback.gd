@@ -1,0 +1,214 @@
+class_name NetRollback
+extends RefCounted
+## Netplay's flows over a NetSession, one tick at a time (remake-plan.md#netplay). In rollback the
+## confirmed flow steps only the frames with both sides' words, exactly as lockstep does, and gives
+## the checkpoints, the log's length and the session's end; the live flow, the one shown, runs up
+## to the session's window further on predicted words, and after a misprediction takes the
+## confirmed flow's state (GameFlow.copy_state_from) and steps again to where it was. Nothing is
+## ever copied into the confirmed flow, so a flaw of the copy shows on the live flow only, until
+## the next copy: the drift count says so (the live flow's checkpoint digest against the confirmed
+## one's, for frames stepped since the last copy). In lockstep the two are one flow.
+##
+## A tick (the game's physics tick):
+## 1. this side's word to the session, when it records one; the INPUT goes out;
+## 2. the misprediction the session found, if any (the live digests from there on are void);
+## 3. the confirmed flow steps the frames that came, up to the live flow's frame: checkpoints, and
+##    the session's end when it reaches the transition screen (VS MODE left);
+## 4. after a misprediction: the copy, and the live flow steps again to its frame, stopping at a
+##    predicted transition screen; the frames from the misprediction on are the corrected line
+##    (`corrected_events`, for CatchUpEvents);
+## 5. a new live frame, unless the pace leaves this tick out, the window is full, the live flow
+##    stands at a predicted transition screen (it waits for the confirmed flow) or this tick's
+##    correction already took TICK_BUDGET_USEC.
+##
+## No Node: the game presents what a tick reports; the tests drive it without a scene.
+
+const TICK_BUDGET_USEC := 8000             ## a correction that takes longer leaves the new frame out
+const OVERRUNS_TO_SHRINK := 3              ## overruns within OVERRUN_TICKS that lower the window by one
+const OVERRUN_TICKS := 60
+const SAMPLES := 600                       ## step and copy times kept for the statistics
+
+var session: NetSession
+var live: GameFlow                          ## the flow shown
+var confirmed: GameFlow                     ## the live flow itself in lockstep
+var stepped := 0                            ## the frames the confirmed flow has stepped
+
+# What the last tick did.
+var new_frame := false                      ## the live flow stepped a new frame (the game presents it)
+var corrected := false                      ## frames the live flow showed mispredicted have their real events
+var corrected_first := -1                   ## the first frame of the corrected line
+var corrected_events: Array[Array] = []     ## per corrected frame from `corrected_first`: its events
+var corrected_rounds := PackedInt32Array()  ## per corrected frame: the fight's rounds played after it
+
+# Statistics.
+var rollbacks := 0
+var deepest := 0                            ## the most frames stepped again in one correction
+var drifts := 0                             ## live checkpoint digests that differed from the confirmed ones
+var overruns := 0
+var step_usec := PackedInt32Array()         ## the latest SAMPLES steps of either flow
+var copy_usec := PackedInt32Array()         ## the latest SAMPLES copies
+
+var _live_digests: Dictionary[int, int] = {}   ## checkpoint frame → the live flow's digest after it
+var _overrun_ticks := PackedInt32Array()
+var _ticks := 0
+
+
+## `confirmed_flow` is null in lockstep (the session's window is 0); else a second flow built from
+## the same START as `live_flow`, with the same digest.
+func _init(s: NetSession, live_flow: GameFlow, confirmed_flow: GameFlow = null) -> void:
+	session = s
+	live = live_flow
+	confirmed = confirmed_flow if confirmed_flow != null else live_flow
+
+
+func rollback() -> bool:
+	return confirmed != live
+
+
+## One tick with this side's word (used when the session records one) and whether the pace leaves
+## the new frame out (NetSession.should_skip_tick, asked once per tick).
+func tick(local_word: int, skip: bool) -> void:
+	new_frame = false
+	corrected = false
+	corrected_first = -1
+	corrected_events = []
+	corrected_rounds = PackedInt32Array()
+	_ticks += 1
+	var s := session
+	if s.state != NetSession.State.RUNNING:
+		return
+	s.add_local(local_word)
+	s.exchange()
+	var started := Time.get_ticks_usec()
+	var mismatch := -1
+	if rollback():
+		mismatch = s.take_mismatch()
+		if mismatch >= 0:
+			for f: int in _live_digests.keys():
+				if f > mismatch:
+					_live_digests.erase(f)
+		_confirm(mismatch)
+		if s.state != NetSession.State.RUNNING:
+			return
+		if mismatch >= 0:
+			_correct()
+	if skip or (rollback() and live.state == GameFlow.State.TRANSITION):
+		return
+	if corrected and Time.get_ticks_usec() - started > TICK_BUDGET_USEC:
+		_overrun()
+		return
+	if not s.can_step(s.frame):
+		s.stall()
+		return
+	var f := s.frame
+	_step(live, s.live_pads(f) if rollback() else s.pads(f))
+	s.set_frame(f + 1)
+	new_frame = true
+	if rollback():
+		if (f + 1) % NetSession.CHECKPOINT_INTERVAL == 0:
+			_live_digests[f + 1] = StateDigest.of(live)
+	else:
+		_confirmed_step()
+
+
+## The statistics line of `--stats`.
+func stats_line() -> String:
+	return "net d%d p%d rtt %d rb %d/%d" % [session.delay, session.window, session.rtt_ms, rollbacks, deepest]
+
+
+## The statistics for the log at the session's end.
+func summary() -> String:
+	return "netplay: %s, %d frames, %d rollbacks (deepest %d), %d drifts, %d overruns; step avg %.2f ms p99 %.2f ms, copy avg %.2f ms p99 %.2f ms" % [
+		"rollback (window %d)" % session.window if rollback() else "lockstep", stepped, rollbacks, deepest, drifts,
+		overruns, NetBench.mean_ms(step_usec), NetBench.fraction_ms(step_usec, 0.99), NetBench.mean_ms(copy_usec),
+		NetBench.fraction_ms(copy_usec, 0.99)]
+
+
+## The flow steps one frame with the session's pads (an Escape on an open pause menu leaves it).
+func _step(flow: GameFlow, pads: PackedInt32Array) -> void:
+	if pads[2] != 0 and flow.pause_menu_open():
+		flow.escape_pressed = true
+	var t := Time.get_ticks_usec()
+	flow.step(PackedInt32Array([pads[0], pads[1]]))
+	_sample(step_usec, Time.get_ticks_usec() - t)
+	assert(flow.movie_started < 0 and not flow.quit_requested, "netplay: a session never starts a movie nor quits")
+
+
+## Step 3: the confirmed flow steps the frames with both words, up to the live flow's frame; from
+## `mismatch` on they are the corrected line's first frames (the live flow showed them mispredicted).
+func _confirm(mismatch: int) -> void:
+	var s := session
+	var target := mini(s.confirmed(), s.frame)
+	while stepped < target:
+		var f := stepped
+		_step(confirmed, s.pads(f))
+		if mismatch >= 0 and f >= mismatch:
+			_add_corrected(f, confirmed)
+		_confirmed_step()
+		if s.state != NetSession.State.RUNNING:
+			return
+
+
+## After a confirmed frame: the session's log, the checkpoint (compared with the live flow's) and
+## the end at the transition screen.
+func _confirmed_step() -> void:
+	var s := session
+	stepped += 1
+	s.set_stepped(stepped)
+	if stepped % NetSession.CHECKPOINT_INTERVAL == 0:
+		var digest := StateDigest.of(confirmed)
+		s.checkpoint(stepped, digest)
+		if _live_digests.has(stepped):
+			if _live_digests[stepped] != digest:
+				drifts += 1
+				Log.warning("netplay: the live flow drifted from the confirmed one by frame %d" % stepped)
+			_live_digests.erase(stepped)
+	if confirmed.state == GameFlow.State.TRANSITION:
+		s.end(NetSession.EndReason.NORMAL)
+
+
+## Step 4: the live flow takes the confirmed state and steps again to its frame.
+func _correct() -> void:
+	var s := session
+	var t := Time.get_ticks_usec()
+	live.copy_state_from(confirmed)
+	_sample(copy_usec, Time.get_ticks_usec() - t)
+	_live_digests.clear()
+	rollbacks += 1
+	var to := s.frame
+	deepest = maxi(deepest, to - stepped)
+	for f in range(stepped, to):
+		_step(live, s.live_pads(f))
+		_add_corrected(f, live)
+		if (f + 1) % NetSession.CHECKPOINT_INTERVAL == 0:
+			_live_digests[f + 1] = StateDigest.of(live)
+		if live.state == GameFlow.State.TRANSITION:
+			s.set_frame(f + 1)
+			break
+
+
+## Frame `f` of the corrected line, as `flow` just stepped it.
+func _add_corrected(f: int, flow: GameFlow) -> void:
+	corrected = true
+	if corrected_first < 0:
+		corrected_first = f
+	corrected_events.append(flow.sim.events.items.duplicate())
+	corrected_rounds.append(flow.fight.rounds_played if flow.fight != null else 0)
+
+
+## A correction that took the tick's budget: no new frame, and the window shrinks when it repeats.
+func _overrun() -> void:
+	overruns += 1
+	_overrun_ticks.append(_ticks)
+	while not _overrun_ticks.is_empty() and _overrun_ticks[0] <= _ticks - OVERRUN_TICKS:
+		_overrun_ticks.remove_at(0)
+	if _overrun_ticks.size() >= OVERRUNS_TO_SHRINK and session.window > 1:
+		session.set_window(session.window - 1)
+		_overrun_ticks.clear()
+		Log.info("netplay: corrections take too long, the prediction window is now %d" % session.window)
+
+
+static func _sample(samples: PackedInt32Array, usec: int) -> void:
+	if samples.size() >= SAMPLES:
+		samples.remove_at(0)
+	samples.append(usec)

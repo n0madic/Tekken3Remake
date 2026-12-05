@@ -21,9 +21,9 @@ const SOURCE_MAX := 16                     ## characters of `manifest.source`, p
 const DIGEST_SIZE := 32                    ## SHA-256 of the converted data (SimDataDigest)
 const PROGRESS_SIZE := GameProgress.SAVE_BLOCK + GameProgress.RECORDS_SIZE  ## GameProgress.save_data()
 const MAX_DELAY := 8                       ## input delay in frames
-## Frames a side's live flow may run past the last frame with both words (rollback's window).
-# TODO: StateCopy.MAX_PREDICTION once the state copy lands; its ring window covers this many.
-const MAX_PREDICTION := 8
+## Frames a side's live flow may run past the last frame with both words (rollback's window): as
+## many as the state copy's replay ring window covers.
+const MAX_PREDICTION := StateCopy.MAX_PREDICTION
 const MAX_INPUT_FRAMES := 64               ## frames of one INPUT
 const PAD_MASK := 0xFFFF
 const ESCAPE_BIT := 0x10000                ## the Escape key in an input word (the pause menu's exit)

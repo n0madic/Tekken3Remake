@@ -43,6 +43,10 @@ func test_heard_within_the_window() -> void:
 	_present(journal, 10, [[_event(SOUND, 7)], [], []])
 	expect_equal(_kinds(journal.correct(10, [[_event(SOUND, 8)], [], []])), [[[SOUND, 8]], [], []],
 		"another sound is not heard")
+	journal = CatchUpEvents.new()
+	_present(journal, 10, [[_event(SOUND, 7)], [], []])
+	expect_equal(_kinds(journal.correct(11, [[_event(SOUND, 7)], []])), [[[SOUND, 7]], []],
+		"a sound of the frame before the corrected ones is that frame's own")
 
 
 func test_point_and_drift_do_not_count() -> void:

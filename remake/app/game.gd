@@ -12,11 +12,15 @@ extends GameShell
 ##
 ## A netplay session (the autoload `Net`, remake-plan.md#netplay) loads this scene again: the flow
 ## is built from the host's START (its seed, rules, text language and progress; no movies, no
-## memory card, no EXIT) and starts VS MODE at once. Each tick then gives `Net.session` this side's
-## pad word (its devices, a tap, the focus pause, Escape on a pause menu) and steps the frame it
-## returns, when both sides' words are there; every CHECKPOINT_INTERVAL frames the state digest goes
-## to the other side. Leaving VS MODE (the game's Start + Select or the pause menu's reset) ends the
-## session; the scene is loaded again and the offline game goes on at the main menu.
+## memory card, no EXIT) and starts VS MODE at once. Each tick then gives the session this side's
+## pad word (its devices, a tap, the focus pause, Escape on a pause menu) and steps the frames it
+## gives (NetRollback): in lockstep once both sides' words are there; in rollback the shown flow
+## runs ahead on predicted words while a second, confirmed flow steps the frames with both words,
+## and a misprediction makes the shown flow the confirmed one again and steps it on (what the
+## corrected frames played that was not heard is played then: CatchUpEvents). The fight's view is
+## built for the confirmed flow's fight. Every CHECKPOINT_INTERVAL confirmed frames the state digest
+## goes to the other side. Leaving VS MODE (the game's Start + Select or the pause menu's reset) ends
+## the session; the scene is loaded again and the offline game goes on at the main menu.
 ##
 ## Command line (after `--`): `--screenshot=<path>` saves the frame after `--frames=<n>` steps
 ## and quits; `--speed=<n>` runs n steps per physics tick; `--seed=<n>` fixes the random
@@ -29,7 +33,7 @@ extends GameShell
 ## script after it. On the web the same options come from the page's query string. `--m0` opens
 ## the character viewer, `--fight` the M2 VS set-up, `--stages` the stage viewer (on a disc's
 ## conversion: they read the PlayStation's data). In a netplay session `--pads` gives this side's
-## word (its player's column) and `--net-frames=<n>` ends the session and quits after n frames (or
+## word (its player's column) and `--net-frames=<n>` ends the session and quits after n confirmed frames (or
 ## quits as soon as the session ends);
 ## `--host`, `--join`, `--net-delay` and `--net-log` are the autoload Net's. `--net-replay=<log>`
 ## plays a session's log (NetLog) offline, as that session's flow, and compares its state digests
@@ -120,6 +124,8 @@ var _pause_owed := false                   ## the window lost focus in a fight: 
 var net_start: NetProtocol.Start           ## the netplay session this scene plays (null offline)
 var _net_frames := -1                      ## `--net-frames`: session frames before this side quits
 var _net_escape := false                   ## an Escape on an open pause menu not yet in a recorded word
+var _rollback: NetRollback                 ## the session's flows (`flow` is the live one); null offline
+var _catch_up := CatchUpEvents.new()       ## what the session's presented frames played
 var _net_waiting := false                  ## "Waiting for opponent…" shows
 var _message_until := -1                   ## when the message line hides (Time.get_ticks_msec(), −1: never)
 var _net_replay: NetLog                    ## `--net-replay`: the session log played
@@ -223,12 +229,9 @@ func _load() -> void:
 		rule_set = RuleSet.from_bits(net_start.rules)
 	elif _replay == null:
 		_apply_rules()
-	flow = GameFlow.new(content, data, rule_set, seed)
-	flow.performance_factory = _new_performance
-	flow.movies_available = Assets.has_group("movies") and not skip_movies and net_start == null
+	flow = _new_flow(data)
 	if flow.movies_available:
 		movies = JsonFile.read(Assets.path("movies/movies.json"))
-	flow.theater.music_available = Assets.has_group("music")
 	# A fresh session (`--fresh`, a replay) and a netplay session leave the save file as it is.
 	var own_card := not fresh and net_start == null
 	card.reads = own_card
@@ -237,9 +240,7 @@ func _load() -> void:
 	card.unlock_all = unlock_all and net_start == null
 	card.defaults = flow.progress.save_data()
 	card.select(Settings.number("memory_card"))
-	card.fresh_progress(flow.progress)
-	flow.card_loader = card.read
-	flow.options.save_writer = card.write
+	_use_card(flow)
 	if _replay != null:
 		# The trace's pokes (unlocks the scenario starts with).
 		for poke: PackedInt64Array in _replay.call("pokes"):
@@ -271,18 +272,57 @@ func _load() -> void:
 			_return_from_session()
 
 
+## A flow of this game's content, data and rules, with its movies, music and attract hooks.
+func _new_flow(data: FlowData) -> GameFlow:
+	var f := GameFlow.new(content, data, rule_set, seed)
+	f.performance_factory = _new_performance
+	f.movies_available = Assets.has_group("movies") and not skip_movies and net_start == null
+	f.theater.music_available = Assets.has_group("music")
+	return f
+
+
+## `f` reads and writes the memory card (ProgressCard), from its fresh progress.
+func _use_card(f: GameFlow) -> void:
+	card.fresh_progress(f.progress)
+	f.card_loader = card.read
+	f.options.save_writer = card.write
+
+
 ## The session's flow from the host's progress, straight into VS MODE (as the main menu's choice by
-## player 1); its digest tells the other side that both start from the same state.
+## player 1); its digest tells the other side that both start from the same state. In rollback a
+## second flow, the confirmed one (NetRollback), starts the same way.
 func _start_session() -> void:
-	flow.progress.load_save_data(net_start.progress)
-	flow.menu.start_from_boot(GameMode.VS, 1)
+	_enter_session(flow)
 	if _net_replay != null:
 		Log.info("game: replaying a session log of %d frames (player %d's side), seed %d" % [_net_replay.frames(),
 			_net_replay.local_player + 1, seed])
 		return
-	Net.session.ready(StateDigest.of(flow))
-	Log.info("game: netplay session as player %d, seed %d, delay %d" % [Net.session.local_player + 1, seed,
-		Net.session.delay])
+	var s := Net.session
+	var confirmed: GameFlow = null
+	if s.rollback:
+		confirmed = _new_flow(flow.data)
+		_use_card(confirmed)
+		_enter_session(confirmed)
+	_rollback = NetRollback.new(s, flow, confirmed)
+	var digest := StateDigest.of(flow)
+	if confirmed != null and StateDigest.of(confirmed) != digest:
+		# The live flow would show frames the confirmed one never steps: no prediction then.
+		Log.error("netplay: the two flows of one START differ; the live flow does not run ahead")
+		s.set_window(0)
+	s.ready(digest)
+	Log.info("game: netplay session as player %d, seed %d, delay %d, %s" % [s.local_player + 1, seed, s.delay,
+		"rollback (window %d)" % s.window if s.rollback else "lockstep"])
+
+
+func _enter_session(f: GameFlow) -> void:
+	f.progress.load_save_data(net_start.progress)
+	f.menu.start_from_boot(GameMode.VS, 1)
+
+
+## The flow the fight's view, HUD and voices are built for: the confirmed one in rollback (a fight
+## the live flow loaded on predicted words may yet not happen), else the one shown.
+func _view_flow() -> GameFlow:
+	return _rollback.confirmed if _rollback != null else flow
 
 
 ## `--net-replay`: the session's START from its log, and its checkpoints.
@@ -427,6 +467,8 @@ func _run_bench() -> void:
 func _exit_tree() -> void:
 	if net_start == null and flow != null and Net.in_session():
 		Net.offline_progress = flow.progress.save_data()
+	if _rollback != null:
+		Log.info(_rollback.summary())
 
 
 func _notification(what: int) -> void:
@@ -695,8 +737,8 @@ func _sim_step(pads: PackedInt32Array, local: bool) -> StepOutcome:
 func _present(outcome: StepOutcome) -> void:
 	# A new fight: its view is built by _show, and the last fight's rumble stops before this step's
 	# own starts.
-	if flow.sim.loads != _fight_loads:
-		_fight_loads = flow.sim.loads
+	if _view_flow().sim.loads != _fight_loads:
+		_fight_loads = _view_flow().sim.loads
 		_fight_view_due = true
 		vibration.clear()
 	if outcome.waiting and flow.movie_blocking:
@@ -722,36 +764,63 @@ func _present(outcome: StepOutcome) -> void:
 	_show()
 
 
-## A session's tick: this side's word to the session and the frame it gives back stepped, once both
-## sides' words are there (the session waits otherwise, and "Waiting for opponent…" shows after
-## NetSession.WAIT_MESSAGE_MS). An Escape on an open pause menu travels as the word's Escape bit.
+## A session's tick (NetRollback): this side's word, the frames the session gives stepped, and the
+## new frame presented. In lockstep a frame comes once both sides' words are there (the session
+## waits otherwise, and "Waiting for opponent…" shows after NetSession.WAIT_MESSAGE_MS); in rollback
+## the shown flow runs ahead on predicted words, and a correction presents what its frames played
+## that was not heard (CatchUpEvents) before the new frame, or shows the corrected frame again
+## when there is no new one. An Escape on an open pause menu travels as the word's Escape bit.
 func _net_tick() -> void:
 	_stepped = false
 	var s := Net.session
 	if s == null:
 		return                              # ended: Net loads the offline game
-	if s.state == NetSession.State.RUNNING and not s.should_skip_tick():
-		var pads := s.advance(_net_word(s.local_player, s.records_local()))
-		if not pads.is_empty():
-			if pads[2] != 0 and flow.pause_menu_open():
-				flow.escape_pressed = true
+	if s.state == NetSession.State.RUNNING:
+		var skip := s.should_skip_tick()
+		_rollback.tick(_net_word(s.local_player, s.records_local()), skip)
+		if _rollback.corrected:
+			_present_corrected()
+		if _rollback.new_frame:
 			steps += 1
-			_step(PackedInt32Array([pads[0], pads[1]]), false)
-			if s.frame % NetSession.CHECKPOINT_INTERVAL == 0:
-				s.checkpoint(s.frame, StateDigest.of(flow))
-			if flow.state == GameFlow.State.TRANSITION:
-				s.end(NetSession.EndReason.NORMAL)
-			elif _net_frames >= 0 and s.frame >= _net_frames:
-				_quit()
-				return
-			if options.screenshot_due(steps):
-				options.capture(get_viewport(), _quit)
-				set_physics_process(false)
-				return
+			_stepped = true
+			if not _rollback.step_usec.is_empty():
+				_step_usec = lerpf(_step_usec, _rollback.step_usec[_rollback.step_usec.size() - 1], 0.05)
+			_present(StepOutcome.new())
+			if _rollback.rollback():
+				_catch_up.presented(s.frame - 1, flow.sim.events.items)
+		elif _rollback.corrected:
+			_overlays()
+			_show(false)
+		if _net_frames >= 0 and _rollback.stepped >= _net_frames:
+			_quit()
+			return
+		if _rollback.new_frame and options.screenshot_due(steps):
+			options.capture(get_viewport(), _quit)
+			set_physics_process(false)
+			return
 	if s.waiting() != _net_waiting:
 		_net_waiting = not _net_waiting
 		message.text = tr("NET_WAITING")
 		message.visible = _net_waiting
+
+
+## The corrected frames' sounds, effects and rumble that were not presented (CatchUpEvents), in
+## their order and with their rounds, before the new frame's.
+func _present_corrected() -> void:
+	var missed := _catch_up.correct(_rollback.corrected_first, _rollback.corrected_events)
+	for i in missed.size():
+		var items: Array[SimEvents.Event] = []
+		items.assign(missed[i])
+		if items.is_empty():
+			continue
+		audio.fight_round = _rollback.corrected_rounds[i]
+		audio.handle_catch_up(items)
+		# A fight the view was not built for (loaded on predicted words) starts no effect in it.
+		if fight_view != null and flow.sim.loads == _fight_loads and flow.sim.model_loads == _model_loads:
+			fight_view.catch_up(items, flow.sim)
+		for e in items:
+			if e.kind == SimEvents.Kind.VIBRATE:
+				vibration.vibrate(e.a, e.b)
 
 
 ## `--net-replay`: the log's next frame, its digest compared with the log's checkpoint there.
@@ -850,24 +919,26 @@ func _overlays() -> void:
 				ram.load_overlay(str(OVERLAY_NAMES[_slots[slot]]))
 
 
-## The views of the state the step left.
-func _show() -> void:
+## The views of the state the step left; `advance` false: the same frame again from a corrected
+## state (rollback netplay), the views' own clocks standing.
+func _show(advance := true) -> void:
 	var state := flow.state
 	var sub := flow.sub
 	var frames := flow.fight.vblank
 	# The fighters of a new fight: the stage and models are built again; a model swapped in during
-	# the fight replaces only its own.
+	# the fight replaces only its own. In rollback the shown flow's fight must be the one built.
 	if _fight_view_due:
 		_fight_view_due = false
-		_model_loads = flow.sim.model_loads.duplicate()
+		_model_loads = _view_flow().sim.model_loads.duplicate()
 		_build_fight_view()
-	elif flow.sim.model_loads != _model_loads:
+	elif _view_flow().sim.model_loads != _model_loads:
 		_replace_fighters()
-	var fighting := fight_view != null and flow.showing_fight()
+	var fighting := fight_view != null and flow.showing_fight() and flow.sim.loads == _fight_loads \
+		and flow.sim.model_loads == _model_loads
 	if fight_view != null:
 		fight_view.visible = fighting
 		if fighting:
-			fight_view.apply(flow.sim)
+			fight_view.apply(flow.sim, advance)
 	# The Ogre scene draws no HUD (its engine calls are the stage, the two fighters and the fade).
 	var hud_shown := fighting and not (sub >= MatchFlow.Sub.OGRE_DISPLAY_ON and sub <= MatchFlow.Sub.OGRE_DISPLAY_OFF)
 	hud.visible = hud_shown
@@ -955,7 +1026,7 @@ func _build_fight_view() -> void:
 	if fight_view != null:
 		fight_view.queue_free()
 		fight_view = null
-	var fight := flow.fight
+	var fight := _view_flow().fight
 	if fight.fighters[0].body == null:
 		return
 	var models: Array[CharacterModel] = []
@@ -975,7 +1046,7 @@ func _build_fight_view() -> void:
 	add_child(fight_view)
 	var stage := content.stage_number(fight.stage)
 	var light_stage: StageData = null
-	if fight.mode == GameMode.FORCE and TekkenForce.tile_only_level(flow.region.fight_index):
+	if fight.mode == GameMode.FORCE and TekkenForce.tile_only_level(fight.region.fight_index):
 		light_stage = content.stage_number(TekkenForce.TILE_ONLY_LIGHT_STAGE)
 	fight_view.setup(stage, effect_data, models, slots, chars, light_stage)
 	fight_view.setup_modes(stage, fight.tables, content.mode_ram("volley") if fight.mode == GameMode.BALL else null)
@@ -985,11 +1056,12 @@ func _build_fight_view() -> void:
 
 ## The records whose model changed since the fight view showed them.
 func _replace_fighters() -> void:
-	var fight := flow.fight
+	var shown := _view_flow()
+	var fight := shown.fight
 	for i in _model_loads.size():
-		if flow.sim.model_loads[i] == _model_loads[i]:
+		if shown.sim.model_loads[i] == _model_loads[i]:
 			continue
-		_model_loads[i] = flow.sim.model_loads[i]
+		_model_loads[i] = shown.sim.model_loads[i]
 		var f := fight.fighters[i]
 		if fight_view != null and i < fight_view.fighters.size():
 			fight_view.replace_fighter(i, content.model(f.costume_slot), f.costume_slot)
@@ -999,7 +1071,7 @@ func _replace_fighters() -> void:
 
 ## The two fighters whose voices the audio plays.
 func _set_audio_fighters() -> void:
-	var fighters := flow.fight.fighters
+	var fighters := _view_flow().fight.fighters
 	audio.set_fighters(PackedInt32Array([fighters[0].costume_slot, fighters[1].costume_slot]),
 		PackedInt32Array([fighters[0].char_id, fighters[1].char_id]))
 
@@ -1030,6 +1102,8 @@ func _process(_delta: float) -> void:
 	if stats.visible:
 		stats.text = "%s  state %d sub %d  step %d  %.0f µs" % [options.render_stats(get_viewport()), flow.state,
 			flow.sub, steps, _step_usec]
+		if _rollback != null:
+			stats.text += "  " + _rollback.stats_line()
 	var window := get_viewport().get_visible_rect().size
 	# A tick that did not step (the settings open, a wait) leaves the game on its last step:
 	# interpolating would swing the poses back and forth between the last two.

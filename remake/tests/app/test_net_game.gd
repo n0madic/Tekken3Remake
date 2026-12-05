@@ -4,8 +4,10 @@ extends TestSuite
 ## settings, and starts VS MODE as the bare flow does (the client's READY with that flow's digest
 ## runs the session); it steps only on the ticks the session gives a frame (and then does not
 ## interpolate), says it waits for the other player during a stall, and ends the session when VS
-## MODE is left. After a session the offline game opens at the main menu with the reason and the
-## progress it left with.
+## MODE is left. In rollback it keeps a second, confirmed flow that the fight's view is built for,
+## runs the shown one at most the window ahead, and a predicted end waits for the confirmed flow.
+## After a session the offline game opens at the main menu with the reason and the progress it
+## left with.
 
 const SEED := 4321
 const TICK_MS := 17
@@ -81,6 +83,61 @@ func test_session_scene() -> void:
 	tree.auto_accept_quit = accept_quit
 
 
+func test_rollback_session_scene() -> void:
+	var reference := imported_flow(SEED)
+	if reference == null:
+		return
+	_connect(reference.progress.save_data(), 8)
+	expect(_run_until(_both_starting), "both sides start")
+	expect(_host.rollback, "the session predicts")
+	var tree := Engine.get_main_loop() as SceneTree
+	var accept_quit := tree.auto_accept_quit
+	Net.set_physics_process(false)
+	Net.session = _host
+	var game := (load("res://app/game.gd") as GDScript).new() as Node
+	tree.root.add_child(game)
+	var flow := game.get("flow") as GameFlow
+	var rollback := game.get("_rollback") as NetRollback
+	expect(rollback != null and rollback.rollback(), "two flows")
+	expect(rollback.live == flow and rollback.confirmed != flow, "the shown flow is the live one")
+	expect((game.call("_view_flow") as GameFlow) == rollback.confirmed, "the fight's view follows the confirmed flow")
+	reference.progress.load_save_data(_host.start_message.progress)
+	reference.menu.start_from_boot(GameMode.VS, 1)
+	_client.ready(StateDigest.of(reference))
+	expect(_run_until(_host_running), "the session runs (%s)" % _host.end_detail)
+	for i in PLAY_TICKS:
+		_tick()
+		_client.advance(0)
+		game.call("_net_tick")
+	var shown := game.get("steps") as int
+	expect(rollback.stepped > 0 and shown >= rollback.stepped, "both flows stepped (%d confirmed, %d shown)" % [
+		rollback.stepped, shown])
+	# The client goes silent: the live flow runs up to the window ahead, then waits.
+	for i in STALL_TICKS:
+		_link.now_ms += TICK_MS
+		_now += TICK_MS
+		_host.poll(_now)
+		game.call("_net_tick")
+	expect_equal(_host.frame, _host.confirmed() + _host.window, "the live flow waits at the window's end")
+	var message := game.get("message") as Label
+	expect(message.visible and message.text == tr("NET_WAITING"), "the waiting message shows")
+	# A predicted end: the live flow stands, the session goes on until the confirmed flow ends it.
+	flow.goto_transition(GameFlow.State.MENU)
+	var frame := _host.frame
+	for i in PLAY_TICKS:
+		_tick()
+		_client.advance(0)
+		game.call("_net_tick")
+	expect_equal(_host.state, NetSession.State.RUNNING, "no end before the confirmed flow's")
+	expect_equal(_host.frame, frame, "the live flow stands at the transition screen")
+	expect_equal(rollback.stepped, frame, "while the confirmed flow comes up to it")
+	game.free()
+	Net.session = null
+	Net.set_physics_process(true)
+	Pads.solo_player = -1
+	tree.auto_accept_quit = accept_quit
+
+
 func test_return_from_session() -> void:
 	if not require(AssetCatalog.ROOT.path_join("tables/flow.json")):
 		return
@@ -111,8 +168,8 @@ func test_return_from_session() -> void:
 	tree.auto_accept_quit = accept_quit
 
 
-## Two sessions over a link with a little latency, both beginning.
-func _connect(progress: PackedByteArray) -> void:
+## Two sessions over a link with a little latency, both beginning; `prediction` > 0: rollback.
+func _connect(progress: PackedByteArray, prediction := 0) -> void:
 	_link = LoopbackTransport.Link.new(5)
 	_link.latency_ms = 10
 	_now = 0
@@ -120,9 +177,11 @@ func _connect(progress: PackedByteArray) -> void:
 	var hello := NetProtocol.Hello.new()
 	hello.source = Assets.source()
 	hello.ja_digest.fill(1)
+	hello.prediction = prediction
 	var config := NetProtocol.Start.new()
 	config.seed = SEED
 	config.progress = progress
+	config.rollback = prediction > 0
 	_host = NetSession.new(ends[0], true, hello, config)
 	_client = NetSession.new(ends[1], false, hello)
 	_host.begin(0)

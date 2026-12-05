@@ -282,6 +282,7 @@ func _poll_digest() -> void:
 	_digest_thread = null
 	_hello = NetProtocol.Hello.new()
 	_hello.source = Assets.source()
+	_hello.prediction = bench.prediction() if bench != null else 0
 	_hello.sim_digest = digests["base"] as PackedByteArray
 	for key: String in ["ja", "en"]:
 		var d := digests[key] as PackedByteArray

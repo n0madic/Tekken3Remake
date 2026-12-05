@@ -171,8 +171,9 @@ func _place_backdrop(window: Vector2) -> void:
 	mesh.surface_end()
 
 
-## After a simulation step.
-func apply(sim: FightSimulation) -> void:
+## After a simulation step; `advance` false: the same frame again, from a corrected state (rollback
+## netplay), with no step of the views' own clocks and no effect started.
+func apply(sim: FightSimulation, advance := true) -> void:
 	for i in fighters.size():
 		var f := sim.fight.fighters[i]
 		var view := fighters[i]
@@ -189,18 +190,21 @@ func apply(sim: FightSimulation) -> void:
 		view.set_overhead(sim.camera.overhead != 0, f.pose_move.flags & MoveFlag.REACT_CHAIN != 0)
 		view.set_hands(f.hands)
 		view.set_gaze(f.body.gon_gaze)
-		for e in sim.events.items:
-			if e.kind == SimEvents.Kind.SHOUT and e.b == f.player_index:
-				view.shout(e.a)
+		if advance:
+			for e in sim.events.items:
+				if e.kind == SimEvents.Kind.SHOUT and e.b == f.player_index:
+					view.shout(e.a)
 		if view.face != null:
-			view.step_face(Blinker.held(f.pose_move.flags), Blinker.lying(f.pose_move.flags, f.pose_move.state))
+			if advance:
+				view.step_face(Blinker.held(f.pose_move.flags), Blinker.lying(f.pose_move.flags, f.pose_move.state))
 		else:
 			view.set_eyes_closed(f.hands.face == 1)
 		var freeze: Color = sim.fight.signal_colour[f.player_index] if sim.fight.mode == GameMode.PRACTICE else StageLighting.NO_SIGNAL
 		view.set_back_colour(StageLighting.fighter_back_colour(_ambient_level, sim.fight.flash_level[i], freeze))
-	if _wind.tables != null:
+	if _wind.tables != null and advance:
 		_wind.step()
-	effects.step(sim.events)
+	if advance:
+		effects.step(sim.events)
 	effects.show_objects(sim.events, sim.fight.effects)
 	var view := sim.camera.view.copy()
 	rig.set_view(view, _is_cut(view))
@@ -212,6 +216,8 @@ func apply(sim: FightSimulation) -> void:
 	_spotlight(sim)
 	stage_view.set_floor_distance(_floor_distance(sim))
 	stage_view.set_backdrop_turn(sim.fight.backdrop.angle)
+	if not advance:
+		return
 	stage_view.step(view.yaw, sim.fight.rounds_played, sim.fight.round_state, sim.pads.physical[0])
 	if tiled != null:
 		tiled.step(sim)
