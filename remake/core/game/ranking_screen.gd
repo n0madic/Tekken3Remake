@@ -204,7 +204,8 @@ func step() -> void:
 	_draw()
 
 
-## Start leaves for the main menu, taking a pending name as it stands.
+## Start leaves for the main menu, taking a pending name as it stands: the music stops
+## (FUN_8004B8B4(1)) and the Start sound plays (FUN_8004B88C), as the title's Start does.
 func _skip_to_menu() -> void:
 	var progress := g.progress
 	var pending := progress.name_entry
@@ -213,6 +214,8 @@ func _skip_to_menu() -> void:
 		_store_name(pending)
 		progress.name_entry = 0
 		g.rules.request_save()
+	g.music_stop()
+	g.sound(GameFlow.SOUND_START)
 	g.goto_transition(GameFlow.State.MENU)
 
 

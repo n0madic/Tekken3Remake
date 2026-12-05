@@ -90,6 +90,7 @@ RANGES = (
 POINTED = (
     ("ball", 0x800AE23C, 0x160),          # the Tekken Ball ball object in the fight heap
 )
+MENU_STATE = 4
 FIGHT_STATE = 8
 RANKING_STATE = 17
 ENDING_STATE = 19
@@ -309,6 +310,10 @@ SCENARIOS = (
     Scenario("force_bosses", seed=21, frames=40000, refill=True, pokes=((UNLOCKED + 2, 0x0F),),
              steps=_to_menu() + _menu(5) + _force_pick(DOWN)),
     Scenario("attract", seed=17, frames=2700),     # boot, title, demonstration fight, ranking
+    # The attract's ranking left with Start once its pages run: the Start sound (0x4CC0), the
+    # music stopped and the main menu (ranking.ovl FUN_800C2A24).
+    Scenario("ranking_exit", seed=17, frames=3000, end_after=(MENU_STATE, 30),
+             steps=[(at(RANKING_STATE, after=30), presses(START))]),
     # Arcade with the CPU's health drained: the ten ladder fights, the Ogre scene after the first
     # round won against Ogre, and True Ogre, up to the ending (whose movie player crashes Unicorn).
     Scenario("ogre", seed=27, frames=20000, drain=True, end_after=(ENDING_STATE, 2),

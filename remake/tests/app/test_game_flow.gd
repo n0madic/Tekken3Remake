@@ -93,6 +93,10 @@ func test_attract() -> void:
 	_run("attract")
 
 
+func test_ranking_exit() -> void:
+	_run("ranking_exit")
+
+
 func test_ball() -> void:
 	_run("ball")
 
@@ -349,6 +353,35 @@ func test_ranking_name_entry_plays_music() -> void:
 		flow.sim.events.clear()
 		flow.ranking.step()
 		expect_equal(_music_after(flow.sim.events, -1), c[1] as int, c[2] as String)
+
+
+## ranking.ovl FUN_800C2A24: Start on the pages leaves for the main menu with the music stopped
+## (FUN_8004B8B4(1)) and the Start sound (FUN_8004B88C), as the original run from boot does
+## (issue n0madic/Tekken3Remake#48: missing after the staff roll); before the pages run it waits.
+func test_ranking_start_leaves_with_the_start_sound() -> void:
+	var flow := imported_flow()
+	if flow == null:
+		return
+	var cases := [[RankingScreen.Sub.FADE_IN_START, true, "on the pages"],
+		[RankingScreen.Sub.SETUP, false, "while the page is set up"]]
+	for c: Array in cases:
+		flow.state = GameFlow.State.RANKING
+		flow.sub = c[0] as int
+		flow.progress.name_entry = 0
+		flow.sim.events.clear()
+		flow.sim.pads.physical_pressed[0] = PadState.START
+		flow.ranking.step()
+		var sounds := PackedInt32Array()
+		var stopped := false
+		for e in flow.sim.events.items:
+			if e.kind == SimEvents.Kind.SOUND:
+				sounds.append(e.a)
+			stopped = stopped or e.kind == SimEvents.Kind.MUSIC_STOP
+		var leaves := c[1] as bool
+		expect_equal(flow.state == GameFlow.State.TRANSITION, leaves, "%s: leaves" % c[2])
+		expect_equal(sounds, PackedInt32Array([GameFlow.SOUND_START]) if leaves else PackedInt32Array(), "%s: sounds" % c[2])
+		expect_equal(stopped, leaves, "%s: the music stops" % c[2])
+	flow.sim.pads.physical_pressed[0] = 0
 
 
 ## FUN_80036854: a fight reads its stage from the disc, which stops the music, only when another
