@@ -178,9 +178,12 @@ func test_session_preset() -> void:
 	Settings.session["graphics"] = chosen
 	expect_equal(Settings.preset(), chosen, "--graphics= wins over the setting")
 	expect_equal(Settings.text("graphics"), chosen, "and the settings screen shows it")
-	Settings.set_value("graphics", "auto" if saved != "auto" else chosen)
+	Settings.set_value("graphics", "auto" if chosen != "auto" else "web")
 	expect(not Settings.session.has("graphics"), "choosing a preset in the settings ends the session's")
-	Settings.values["graphics"] = saved
+	if saved == null:
+		Settings.values.erase("graphics")
+	else:
+		Settings.values["graphics"] = saved
 	Settings._dirty = false
 
 
