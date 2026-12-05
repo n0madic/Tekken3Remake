@@ -315,38 +315,48 @@ func handle(events: SimEvents, from := 0) -> void:
 	_step_due_sound()
 	sections.advance(BOARD_TICKS_PER_STEP)
 	for i in range(from, events.items.size()):
-		var e := events.items[i]
-		match e.kind:
-			SimEvents.Kind.SOUND:
-				play_code(e.a, e.b, e.c)
-			SimEvents.Kind.SOUND_AFTER_VOICE:
-				play_after_voice(e.a, e.b)
-			SimEvents.Kind.SOUND_STOP:
-				stop_code(e.a, e.b)
-			SimEvents.Kind.SYSTEM_SOUND:
-				play_system(e.a)
-			SimEvents.Kind.STAFF_ROLL_BANK:
-				fighter_banks[0] = STAFF_ROLL_BANK
-				_preload_bank(STAFF_ROLL_BANK)
-			SimEvents.Kind.VOICE_OFF:
-				key_off(e.a)
-			SimEvents.Kind.VOICES_OFF:
-				voices_off(e.a != 0)
-			SimEvents.Kind.MUSIC:
-				play_music(e.a)
-			SimEvents.Kind.MUSIC_PREPARE:
-				# MusicPlay(track, 1) only loads the stream: it is heard from the volume call
-				# that FUN_8006BCC8 makes (a disc read or a MusicPlay in between drops it).
-				play_music(-1)
-				_prepared = e.a
-			SimEvents.Kind.MUSIC_TRACK:
-				play_track(e.a, e.b)
-			SimEvents.Kind.MUSIC_STOP:
-				play_music(-1)
-			SimEvents.Kind.MUSIC_VOLUME:
-				if _prepared >= 0:
-					play_music(_prepared)
-				fade_music(e.a, e.b)
+		_request(events.items[i])
+
+
+## Requests of a frame stepped again after a misprediction (rollback netplay, CatchUpEvents) that
+## were not heard: made now, without a step of the music or of a sound waiting for a voice.
+func handle_catch_up(items: Array[SimEvents.Event]) -> void:
+	for e in items:
+		_request(e)
+
+
+func _request(e: SimEvents.Event) -> void:
+	match e.kind:
+		SimEvents.Kind.SOUND:
+			play_code(e.a, e.b, e.c)
+		SimEvents.Kind.SOUND_AFTER_VOICE:
+			play_after_voice(e.a, e.b)
+		SimEvents.Kind.SOUND_STOP:
+			stop_code(e.a, e.b)
+		SimEvents.Kind.SYSTEM_SOUND:
+			play_system(e.a)
+		SimEvents.Kind.STAFF_ROLL_BANK:
+			fighter_banks[0] = STAFF_ROLL_BANK
+			_preload_bank(STAFF_ROLL_BANK)
+		SimEvents.Kind.VOICE_OFF:
+			key_off(e.a)
+		SimEvents.Kind.VOICES_OFF:
+			voices_off(e.a != 0)
+		SimEvents.Kind.MUSIC:
+			play_music(e.a)
+		SimEvents.Kind.MUSIC_PREPARE:
+			# MusicPlay(track, 1) only loads the stream: it is heard from the volume call
+			# that FUN_8006BCC8 makes (a disc read or a MusicPlay in between drops it).
+			play_music(-1)
+			_prepared = e.a
+		SimEvents.Kind.MUSIC_TRACK:
+			play_track(e.a, e.b)
+		SimEvents.Kind.MUSIC_STOP:
+			play_music(-1)
+		SimEvents.Kind.MUSIC_VOLUME:
+			if _prepared >= 0:
+				play_music(_prepared)
+			fade_music(e.a, e.b)
 
 
 ## FUN_8007477C, FUN_80075B4C: `code` sounds on the winner's voice, so it waits for the name to end,

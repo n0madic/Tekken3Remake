@@ -42,6 +42,33 @@ func test_flipbooks_follow_the_draw_events() -> void:
 	view.free()
 
 
+## A frame stepped again (rollback): its missed effects start, a clear first; the running ones
+## neither advance nor change whether they are drawn.
+func test_catch_up_starts_effects_without_a_step() -> void:
+	var data := EffectData.new()
+	var book := EffectData.Flipbook.new()
+	book.frames = 5
+	data.system.append(book)
+	var view := EffectsView.new()
+	view.setup(data)
+	var events := SimEvents.new()
+	events.add_at(SimEvents.Kind.SPARK, -1, PackedInt32Array([0, 0, 0]), 0)
+	events.add(SimEvents.Kind.EFFECTS_DRAW, -1, SimEvents.EFFECTS_ADVANCE)
+	view.step(events)
+	var running := view.sprites[0]
+	var frame := running.frame
+	var missed := SimEvents.new()
+	missed.add_at(SimEvents.Kind.SPARK, -1, PackedInt32Array([0, 0, 0]), 0)
+	view.catch_up(missed.items)
+	expect_equal(view.sprites.size(), 2, "the missed spark starts")
+	expect_equal(running.frame, frame, "the running one does not advance")
+	expect(view.flipbooks.visible, "what is drawn stays drawn")
+	missed.add(SimEvents.Kind.EFFECTS_CLEAR, -1)
+	view.catch_up(missed.items)
+	expect_equal(view.sprites.size(), 1, "a clear ends the running ones before the frame's spark starts")
+	view.free()
+
+
 ## A scene gives one side another character's flipbook (the arcade's FUN_801ACA14); the other keeps its own.
 func test_a_scene_swaps_one_sides_flipbook() -> void:
 	var data := EffectData.new()

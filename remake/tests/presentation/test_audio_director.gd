@@ -75,6 +75,25 @@ func test_the_result_screens_follow_up_waits_frames_more() -> void:
 	director.free()
 
 
+## Requests caught up after a misprediction (rollback): made, but no frame of the wait passes.
+func test_caught_up_requests_do_not_step_the_wait() -> void:
+	if not require(Assets.path("sounds/sounds.json")):
+		return
+	var director := _winner_voice_director()
+	var voice := director.voices[AudioDirector.WINNER_VOICE]
+	director.handle_catch_up(_after_voice_events(1).items)
+	voice.stop()
+	director.handle_catch_up([] as Array[SimEvents.Event])
+	director.handle_catch_up([] as Array[SimEvents.Event])
+	expect(not voice.playing, "the caught-up frames do not count")
+	director.handle(SimEvents.new())
+	expect(not voice.playing, "a step counts the one frame more")
+	director.handle(SimEvents.new())
+	expect(voice.playing, "then it plays")
+	director.stop_all()
+	director.free()
+
+
 ## The voice already quiet: nothing to wait for (a skipped or missing name).
 func test_the_follow_up_plays_at_once_after_a_quiet_voice() -> void:
 	if not require(Assets.path("sounds/sounds.json")):

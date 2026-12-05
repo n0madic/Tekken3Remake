@@ -95,7 +95,23 @@ func step(events: SimEvents) -> void:
 	flipbooks.visible = draw != null
 	if draw != null and draw.a == SimEvents.EFFECTS_ADVANCE:
 		_advance()
-	for e in events.items:
+	_start(events.items)
+
+
+## Events of a frame stepped again after a misprediction (rollback netplay, CatchUpEvents) that
+## were not shown: their effects start now (a clear first, as in `step`), the running ones neither
+## advance nor change whether they are drawn.
+func catch_up(items: Array[SimEvents.Event]) -> void:
+	for e in items:
+		if e.kind == SimEvents.Kind.EFFECTS_CLEAR:
+			clear()
+			break
+	_start(items)
+
+
+## The flipbooks and dust rings these events start, and the books they switch.
+func _start(items: Array[SimEvents.Event]) -> void:
+	for e in items:
 		if e.kind == SimEvents.Kind.EFFECT_BOOK:
 			set_book(e.a, e.b)
 		if e.point.is_empty():

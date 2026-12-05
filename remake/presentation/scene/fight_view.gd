@@ -222,6 +222,18 @@ func apply(sim: FightSimulation) -> void:
 		items.apply(sim)
 
 
+## Events of a frame stepped again after a misprediction (rollback netplay, CatchUpEvents) that
+## were not shown: shouts and effects start now, nothing else moves. `sim` is the live flow's.
+func catch_up(items: Array[SimEvents.Event], sim: FightSimulation) -> void:
+	for e in items:
+		if e.kind != SimEvents.Kind.SHOUT:
+			continue
+		for i in fighters.size():
+			if fighters[i].visible and sim.fight.fighters[i].player_index == e.b:
+				fighters[i].shout(e.a)
+	effects.catch_up(items)
+
+
 ## Fighter `f`'s sword glow: the arcade's for an arcade model (when its picture was converted), else
 ## the PlayStation's; null when it has none. The frame's display buffer picks the brightness.
 func _glow_ribbon(view: FighterView, f: FighterState, sim: FightSimulation) -> SwordGlow.Ribbon:
