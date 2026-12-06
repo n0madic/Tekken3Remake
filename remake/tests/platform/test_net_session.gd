@@ -4,6 +4,7 @@ extends TestSuite
 
 const LOG_PATH := "user://test_net_session_log.bin"
 const ESCAPE_CHANCE := 0.02
+const ROAM_MS := 10000                     ## a Wi-Fi roam's outage, longer than the 5 s that ended sessions
 
 
 ## One side: its session and what the test fed it and got from it.
@@ -514,17 +515,39 @@ func test_lost_when_the_peer_stops() -> void:
 	net.run(60)
 	net.client.active = false
 	net.run(NetSession.LOST_MS * 60 / 1000 - 10)
-	expect_equal(net.host.session.state, NetSession.State.RUNNING, "still waiting before 5 s")
+	expect_equal(net.host.session.state, NetSession.State.RUNNING, "still waiting before LOST_MS")
 	net.run(20)
-	expect_equal(net.host.session.end_reason, NetSession.EndReason.LOST, "lost after 5 s")
+	expect_equal(net.host.session.end_reason, NetSession.EndReason.LOST, "lost after LOST_MS")
 	net.client.active = true
 	net.run(10)
 	expect_equal(net.client.session.state, NetSession.State.ENDED, "the frozen side learns it on waking")
 
 
+## A phone roaming between a Wi-Fi mesh's access points was cut off both ways for more than 5 s
+## (2026-12-06): such an outage stalls both sides, then the session runs on.
+func test_a_roam_outage() -> void:
+	var link := LoopbackTransport.Link.new()
+	link.latency_ms = 20
+	var net := _running(link)
+	net.run(120)
+	link.silent = true
+	net.run(ROAM_MS * 60 / 1000)
+	var stalled_at := net.client.frames()
+	for side: TestSide in net.sides():
+		expect_equal(side.session.state, NetSession.State.RUNNING, "still running after %d s without packets" % (ROAM_MS / 1000))
+		expect(side.session.waiting(), "waiting for the other side")
+	link.silent = false
+	net.run(300)
+	for side: TestSide in net.sides():
+		expect_equal(side.session.state, NetSession.State.RUNNING, "running again")
+		expect(not side.session.waiting(), "no longer waiting")
+	expect(net.client.frames() > stalled_at + 200, "frames after the outage: %d" % (net.client.frames() - stalled_at))
+	_expect_lockstep(net)
+
+
 ## A one-way outage, as two Wi-Fi sessions met: the host's packets stop reaching the client while the
-## client's still reach the host. The client loses the session after 5 s, the host learns it from
-## the client's BYE, and each side's closing statistics tell which way the packets stopped.
+## client's still reach the host. The client loses the session after LOST_MS, the host learns it
+## from the client's BYE, and each side's closing statistics tell which way the packets stopped.
 func test_packets_at_a_one_way_loss() -> void:
 	var link := LoopbackTransport.Link.new()
 	link.latency_ms = 20
@@ -537,11 +560,11 @@ func test_packets_at_a_one_way_loss() -> void:
 	expect_equal(client.end_reason, NetSession.EndReason.LOST, "the client lost the session")
 	expect(not client.ended_by_peer and host.ended_by_peer, "the host learnt it from the client")
 	var span := NetSession.LOST_MS
-	expect_equal(client.received_within(span), 0, "the client heard nothing in its last 5 s")
+	expect_equal(client.received_within(span), 0, "the client heard nothing over LOST_MS")
 	expect(client.sent_within(span) > 250, "while it kept sending: %d inputs" % client.sent_within(span))
 	expect(host.received_within(span) > 250, "the host kept hearing the client: %d packets" % host.received_within(span))
 	expect(host.sent_within(span) > 250, "and kept sending: %d inputs" % host.sent_within(span))
-	expect(client.traffic_summary().contains("in the last 5 s 0 received and "), client.traffic_summary())
+	expect(client.traffic_summary().contains("in the last %d s 0 received and " % (span / 1000)), client.traffic_summary())
 	expect(host.traffic_summary().contains("the last from the other side 0 ms ago"), host.traffic_summary())
 
 

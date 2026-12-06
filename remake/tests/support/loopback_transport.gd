@@ -23,6 +23,7 @@ class Link:
 	var burst_from_ms := 0
 	var bursts := 0                        ## packets held so
 	var silent_to := -1                    ## >= 0: the end no unreliable packet reaches (a one-way outage)
+	var silent := false                    ## no unreliable packet reaches either end (a Wi-Fi roam)
 	var connect_ms := 0                    ## when the ends connect
 	var refuse := ""                       ## non-empty: the connection fails with this text
 	var rng := RandomNumberGenerator.new()
@@ -51,7 +52,7 @@ class Link:
 			_reliable_at[to] = at
 			_queue(to, at, bytes)
 			return
-		if rng.randf() < loss or to == silent_to:
+		if rng.randf() < loss or to == silent_to or silent:
 			lost += 1
 			return
 		if rng.randf() < reorder:

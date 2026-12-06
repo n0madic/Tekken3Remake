@@ -44,10 +44,12 @@ const PING_INTERVAL_MS := 15               ## pings while there is no input stre
 const JITTER_FLOOR_MS := FRAME_MS
 const KEEPALIVE_MS := 50                   ## an INPUT from `poll` when `advance` has sent none
 const WAIT_MESSAGE_MS := 500               ## a stall this long shows "Waiting for opponent…"
-const LOST_MS := 5000                      ## no valid packet this long ends the session
-## The times of the latest packets received and inputs sent kept for `traffic_summary` (17 s of 60
+## No valid packet this long ends the session: a phone roaming between a Wi-Fi mesh's access points
+## was cut off both ways for more than 5 s, the limit before (remake-plan.md#netplay).
+const LOST_MS := 15000
+## The times of the latest packets received and inputs sent kept for `traffic_summary` (34 s of 60
 ## a second, more than LOST_MS).
-const TRAFFIC_SLOTS := 1024
+const TRAFFIC_SLOTS := 2048
 const CONNECT_TIMEOUT_MS := 10000          ## a join attempt (the host waits for a peer forever)
 const MALFORMED_LIMIT := 30                ## more malformed packets in a row end the session
 const CHECKPOINT_INTERVAL := 60            ## frames between the owner's `checkpoint` calls

@@ -3,18 +3,20 @@ extends NetTransport
 ## NetTransport over ENet (UDP): channel 0 reliable for the handshake, channel 1 unsequenced for
 ## the input stream, flushed at once so a packet leaves in the tick it was made. One peer only: the
 ## host binds with room for a single connection and drops any other that slips in. ENet itself
-## drops a peer that acknowledges nothing for PEER_TIMEOUT_MS, which also bounds a join attempt.
+## gives up a join attempt the host does not answer within JOIN_TIMEOUT_MS, and drops a connected
+## peer that acknowledges nothing for PEER_TIMEOUT_MS.
 
 const CHANNELS := 2
 const RELIABLE_CHANNEL := 0
 const INPUT_CHANNEL := 1
-const PEER_TIMEOUT_MS := 5000
+const JOIN_TIMEOUT_MS := 5000
+const PEER_TIMEOUT_MS := NetSession.LOST_MS    ## a session's outage is the session's to end
 ## ENet's timeout factor over the round trip (its default, ENET_PEER_TIMEOUT_LIMIT).
 const PEER_TIMEOUT_LIMIT := 32
 ## How long a closed connection keeps servicing so the last reliable packets (BYE) leave.
 const LINGER_MS := 1000
-## The polls whose datagram counts are kept for `datagrams_within` (17 s of 60 a second).
-const DATAGRAM_SLOTS := 1024
+## The polls whose datagram counts are kept for `datagrams_within` (34 s of 60 a second).
+const DATAGRAM_SLOTS := 2048
 
 var connection: ENetConnection
 var peer: ENetPacketPeer
@@ -42,7 +44,7 @@ func host(port: int) -> Error:
 
 
 ## Connects to `address` (a name or an IP) at `port`; CONNECTED once the host answers, FAILED when
-## the name does not resolve or the host does not answer within PEER_TIMEOUT_MS. A name is looked
+## the name does not resolve or the host does not answer within JOIN_TIMEOUT_MS. A name is looked
 ## up in the background (IP's resolver queue): the connection starts from `poll` once it resolves.
 func join(address: String, port: int) -> Error:
 	if address.is_empty():
@@ -68,7 +70,7 @@ func _connect(ip: String, port: int) -> Error:
 	if peer == null:
 		_destroy()
 		return _fail("cannot connect to %s:%d" % [ip, port], ERR_CANT_CONNECT)
-	peer.set_timeout(PEER_TIMEOUT_LIMIT, PEER_TIMEOUT_MS, PEER_TIMEOUT_MS)
+	peer.set_timeout(PEER_TIMEOUT_LIMIT, JOIN_TIMEOUT_MS, JOIN_TIMEOUT_MS)
 	return OK
 
 
