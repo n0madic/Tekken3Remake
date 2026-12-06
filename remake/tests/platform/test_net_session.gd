@@ -158,12 +158,13 @@ static func _digest(fill: int) -> PackedByteArray:
 	return d
 
 
-static func _hello(ja := 2, en := 3, source := "jp_rev1", sim := 1, prediction := 0) -> NetProtocol.Hello:
+static func _hello(ja := 2, en := 3, source := "jp_rev1", sim := 1, prediction := 0, code := 5) -> NetProtocol.Hello:
 	var m := NetProtocol.Hello.new()
 	m.source = source
 	m.sim_digest = _digest(sim)
 	m.ja_digest = _digest(ja)
 	m.en_digest = _digest(en)
+	m.code_digest = _digest(code)
 	m.prediction = prediction
 	return m
 
@@ -323,16 +324,19 @@ func test_text_language_choice() -> void:
 			expect(start != null and start.english == (expected == 1), "%s: English %d" % [str(c), expected])
 
 
-func test_refused_on_source_data_and_version() -> void:
+func test_refused_on_source_code_data_and_version() -> void:
 	var source := _net(LoopbackTransport.Link.new(), _hello(), _hello(2, 3, "usa"))
 	source.run_until(source.both.bind(NetSession.State.ENDED), 200)
 	var data := _net(LoopbackTransport.Link.new(), _hello(), _hello(2, 3, "jp_rev1", 7))
 	data.run_until(data.both.bind(NetSession.State.ENDED), 200)
-	for net: TestNet in [source, data]:
+	var code := _net(LoopbackTransport.Link.new(), _hello(), _hello(2, 3, "jp_rev1", 1, 0, 9))
+	code.run_until(code.both.bind(NetSession.State.ENDED), 200)
+	for net: TestNet in [source, data, code]:
 		for side: TestSide in net.sides():
 			expect_equal(side.session.end_reason, NetSession.EndReason.INCOMPATIBLE, "refused")
 	expect(source.host.session.end_detail.contains("usa"), "the detail names the other source")
 	expect(data.client.session.end_detail.contains("data"), "the detail names the data")
+	expect(code.host.session.end_detail.contains("build"), "the detail names the build: %s" % code.host.session.end_detail)
 	# A peer of another protocol version.
 	var link := LoopbackTransport.Link.new()
 	var ends := LoopbackTransport.pair(link)
@@ -584,6 +588,7 @@ func test_session_log() -> void:
 	expect_equal(back.to_bytes(), host.session_log().to_bytes(), "the same log")
 	expect_equal(back.frames(), net.host.frames(), "a pair per frame")
 	expect_equal(back.seed, 0x12345678)
+	expect_equal(back.code_digest, _digest(5), "the build's code digest")
 	expect_equal(back.delay, 2)
 	expect_equal(back.progress, _config().progress)
 	expect_equal(back.end_reason, NetSession.EndReason.QUIT)

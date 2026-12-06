@@ -68,7 +68,9 @@ const NET_PREFIX := "net_"
 ## The characters a gamepad's Up / Down go through in a text box.
 const ADDRESS_CHARS := "0123456789.:abcdefghijklmnopqrstuvwxyz-"
 const PORT_CHARS := "0123456789"
-const STATUS_LINES := 4
+## The Network tab's status: a waiting host's four lines (port, local network, internet, why the
+## last player's attempt ended) with room for two of them to wrap on a narrow window.
+const STATUS_LINES := 6
 static var back_row := ROWS.size() - 1
 static var default_keys_row := ROWS.find(["default_keys", "SETTINGS_DEFAULT_KEYS_HELP"])
 ## The key fields beside a pad picture, top to bottom: its left side, then its right side.
@@ -974,7 +976,8 @@ func _draw_net_value(key: String, i: int, text_size: int) -> void:
 
 
 ## The state of hosting or joining for the Network tab: the port and addresses to give the other
-## player while hosting, the attempt, or why the last one ended.
+## player while hosting (and why the last player's attempt ended, when the host waits again), the
+## attempt, or why the last one ended.
 func net_status() -> String:
 	match Net.phase():
 		NetPlay.Phase.PREPARING:
@@ -993,6 +996,10 @@ func net_status() -> String:
 					lines.append(tr("NET_STATUS_UPNP_FAILED") % Net.port)
 				_:
 					lines.append(tr("NET_STATUS_FORWARD") % Net.port)
+			# A host waiting again: why its last player's attempt ended.
+			var last := Net.end_message()
+			if not last.is_empty():
+				lines.append(last)
 			return "\n".join(lines)
 		NetPlay.Phase.JOINING:
 			return tr("NET_STATUS_JOINING") % ("%s:%d" % [Net.address, Net.port])

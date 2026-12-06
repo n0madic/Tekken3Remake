@@ -422,11 +422,21 @@ func test_network_status() -> void:
 	Net.session = NetSession.new(LoopbackTransport.pair(link)[0], true, hello, NetProtocol.Start.new())
 	Net.session.begin(0)
 	Net.port = 4000
+	var saved := [Net.end_reason, Net.ended_by_peer, Net.connect_error]
+	Net.end_reason = NetSession.EndReason.NONE
+	Net.connect_error = ""
 	var status := view.net_status()
 	expect(status.begins_with(tr("NET_STATUS_HOSTING") % 4000), "hosting on the port: %s" % status)
 	expect(status.ends_with(tr("NET_STATUS_FORWARD") % 4000), "without UPnP: forward the port")
 	for a: String in Net.lan_addresses():
 		expect(status.contains(a), "the local address %s" % a)
+	Net.end_reason = NetSession.EndReason.QUIT
+	Net.ended_by_peer = true
+	expect(view.net_status().ends_with(tr("NET_STATUS_FORWARD") % 4000 + "\n" + tr("NET_END_QUIT")),
+		"hosting again: why the last player's attempt ended")
+	Net.end_reason = saved[0] as NetSession.EndReason
+	Net.ended_by_peer = saved[1] as bool
+	Net.connect_error = saved[2] as String
 	Net.session = NetSession.new(LoopbackTransport.pair(link)[1], false, hello)
 	Net.session.begin(0)
 	Net.address = "example.org"

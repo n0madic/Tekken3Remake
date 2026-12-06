@@ -6,11 +6,12 @@ extends RefCounted
 ## in the order below.
 
 const MAGIC := 0x4C4E3354                  ## "T3NL" read as a little-endian u32
-const VERSION := 2
+const VERSION := 3
 
 var protocol := NetProtocol.VERSION
 var source := ""
 var sim_digest := PackedByteArray()
+var code_digest := PackedByteArray()   ## SimCodeDigest of the build that played it
 var seed := 0
 var rules := 0
 var english := false
@@ -38,6 +39,7 @@ func to_bytes() -> PackedByteArray:
 	b.put_u16(protocol)
 	_put_bytes(b, source.to_ascii_buffer())
 	_put_bytes(b, sim_digest)
+	_put_bytes(b, code_digest)
 	b.put_u32(seed & NetProtocol.U32_MASK)
 	b.put_u32(rules & NetProtocol.U32_MASK)
 	b.put_u8(1 if english else 0)
@@ -67,10 +69,12 @@ static func from_bytes(bytes: PackedByteArray) -> NetLog:
 	result.protocol = b.get_u16()
 	var source: Variant = _get_bytes(b)
 	var digest: Variant = _get_bytes(b)
-	if source == null or digest == null or b.get_available_bytes() < 9:
+	var code: Variant = _get_bytes(b)
+	if source == null or digest == null or code == null or b.get_available_bytes() < 9:
 		return null
 	result.source = (source as PackedByteArray).get_string_from_ascii()
 	result.sim_digest = digest as PackedByteArray
+	result.code_digest = code as PackedByteArray
 	result.seed = b.get_u32()
 	result.rules = b.get_u32()
 	result.english = b.get_u8() == 1

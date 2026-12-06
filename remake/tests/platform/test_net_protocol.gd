@@ -15,6 +15,7 @@ static func _hello() -> NetProtocol.Hello:
 	m.source = "jp_rev1"
 	m.sim_digest = _digest(1)
 	m.ja_digest = _digest(2)
+	m.code_digest = _digest(4)
 	m.prediction = 5
 	return m
 
@@ -63,6 +64,7 @@ func test_hello_round_trip() -> void:
 	expect_equal(back.sim_digest, _digest(1))
 	expect_equal(back.ja_digest, _digest(2))
 	expect_equal(back.en_digest, PackedByteArray(NetProtocol.Hello.new().en_digest), "absent digest stays zeros")
+	expect_equal(back.code_digest, _digest(4))
 	expect_equal(back.prediction, 5)
 	var empty := NetProtocol.Hello.new()
 	expect(_round_trip(empty) != null, "an empty source")
@@ -197,6 +199,9 @@ func test_field_ranges_rejected() -> void:
 	var short_digest := _hello()
 	short_digest.sim_digest = PackedByteArray([1, 2, 3])
 	expect(NetProtocol.encode(short_digest).is_empty(), "a digest of the wrong size does not encode")
+	var no_code := _hello()
+	no_code.code_digest = PackedByteArray()
+	expect(NetProtocol.encode(no_code).is_empty(), "a HELLO without its code digest does not encode")
 
 
 ## Every prefix and every single-byte change of valid packets: decoding never fails loudly, and

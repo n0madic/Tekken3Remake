@@ -71,6 +71,7 @@ var window := 0
 ## lowered by (at most ROLLBACK_COVER); a window below it waits for the other side's words often.
 var cover := 0
 var ready_sent := false                    ## `ready` was called: the owner built the session's flow
+var connected := false                     ## a peer connected and this side's HELLO went out
 
 var _transport: NetTransport
 var _now := 0
@@ -363,6 +364,7 @@ func session_log() -> NetLog:
 	var result := NetLog.new()
 	result.source = hello.source
 	result.sim_digest = hello.sim_digest
+	result.code_digest = hello.code_digest
 	if start_message != null:
 		result.seed = start_message.seed
 		result.rules = start_message.rules
@@ -407,6 +409,7 @@ func _enter_handshake() -> void:
 		end(EndReason.FAILED, "this game's data cannot be described to the other side")
 		return
 	_transport.send_reliable(bytes)
+	connected = true
 	_send_input()
 
 
@@ -514,6 +517,8 @@ func _on_hello(m: NetProtocol.Hello) -> bool:
 	var refusal := ""
 	if m.source != hello.source:
 		refusal = "the other side's game is converted from '%s', this side's from '%s'" % [m.source, hello.source]
+	elif m.code_digest != hello.code_digest:
+		refusal = "the other side runs another build of the game"
 	elif m.sim_digest != hello.sim_digest:
 		refusal = "the game data differ"
 	else:

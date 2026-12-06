@@ -7,7 +7,7 @@ extends RefCounted
 ## than taken for garbage. The decoders check every length and range and return null on any
 ## malformed packet; nothing of a peer's packet is trusted before it decodes.
 
-const VERSION := 2
+const VERSION := 3
 const MAGIC := 0x504E3354                  ## "T3NP" read as a little-endian u32
 const HEADER_SIZE := 7
 ## Message types.
@@ -18,7 +18,7 @@ const INPUT := 4
 const BYE := 5
 
 const SOURCE_MAX := 16                     ## characters of `manifest.source`, printable ASCII
-const DIGEST_SIZE := 32                    ## SHA-256 of the converted data (SimDataDigest)
+const DIGEST_SIZE := 32                    ## SHA-256 of the converted data (SimDataDigest) or code (SimCodeDigest)
 const PROGRESS_SIZE := GameProgress.SAVE_BLOCK + GameProgress.RECORDS_SIZE  ## GameProgress.save_data()
 const MAX_DELAY := 8                       ## input delay in frames
 ## Frames a side's live flow may run past the last frame with both words (rollback's window): as
@@ -31,7 +31,7 @@ const WORD_MASK := PAD_MASK | ESCAPE_BIT
 const U32_MASK := 0xFFFFFFFF
 const NO_CHECKPOINT := U32_MASK            ## INPUT's checkpoint frame when there is none yet
 
-const _HELLO_FIXED := HEADER_SIZE + 1 + 3 * DIGEST_SIZE + 1
+const _HELLO_FIXED := HEADER_SIZE + 1 + 4 * DIGEST_SIZE + 1
 const _START_SIZE := HEADER_SIZE + 4 + 1 + 1 + 4 + PROGRESS_SIZE + 1
 const _READY_SIZE := HEADER_SIZE + 8
 const _INPUT_FIXED := HEADER_SIZE + 4 + 4 + 1 + 4 + 4 + 4 + 4 + 8
@@ -51,6 +51,7 @@ class Hello:
 	var sim_digest := PackedByteArray()    ## of the data the simulation reads
 	var ja_digest := PackedByteArray()     ## of the Japanese move lists, zeros when absent
 	var en_digest := PackedByteArray()     ## of the English move lists, zeros when absent
+	var code_digest := PackedByteArray()   ## of the code that decides the simulation (SimCodeDigest)
 	## The frames this side can predict and step again in one tick (NetBench), 0..MAX_PREDICTION;
 	## 0: lockstep only.
 	var prediction := 0
@@ -60,6 +61,7 @@ class Hello:
 		sim_digest.resize(DIGEST_SIZE)
 		ja_digest.resize(DIGEST_SIZE)
 		en_digest.resize(DIGEST_SIZE)
+		code_digest.resize(DIGEST_SIZE)
 
 
 ## Host → client: the session's configuration, from which both sides build the same flow.
@@ -164,12 +166,13 @@ static func _encode_hello(m: Hello) -> PackedByteArray:
 	if source.size() != m.source.length() or not _printable(source) or source.size() > SOURCE_MAX \
 			or m.sim_digest.size() != DIGEST_SIZE \
 			or m.ja_digest.size() != DIGEST_SIZE or m.en_digest.size() != DIGEST_SIZE \
+			or m.code_digest.size() != DIGEST_SIZE \
 			or m.prediction < 0 or m.prediction > MAX_PREDICTION:
 		return PackedByteArray()
 	var b := _header(HELLO, _HELLO_FIXED + source.size())
 	b[HEADER_SIZE] = source.size()
 	var at := HEADER_SIZE + 1
-	for part: PackedByteArray in [source, m.sim_digest, m.ja_digest, m.en_digest]:
+	for part: PackedByteArray in [source, m.sim_digest, m.ja_digest, m.en_digest, m.code_digest]:
 		for i in part.size():
 			b[at + i] = part[i]
 		at += part.size()
@@ -193,7 +196,8 @@ static func _decode_hello(b: PackedByteArray) -> Hello:
 	m.sim_digest = b.slice(at, at + DIGEST_SIZE)
 	m.ja_digest = b.slice(at + DIGEST_SIZE, at + 2 * DIGEST_SIZE)
 	m.en_digest = b.slice(at + 2 * DIGEST_SIZE, at + 3 * DIGEST_SIZE)
-	m.prediction = b[at + 3 * DIGEST_SIZE]
+	m.code_digest = b.slice(at + 3 * DIGEST_SIZE, at + 4 * DIGEST_SIZE)
+	m.prediction = b[at + 4 * DIGEST_SIZE]
 	if m.prediction > MAX_PREDICTION:
 		return null
 	return m

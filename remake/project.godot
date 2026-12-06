@@ -39,6 +39,10 @@ window/size/viewport_width=1280
 window/size/viewport_height=720
 window/handheld/orientation=4
 
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/netplay_digest/plugin.cfg")
+
 [importer_defaults]
 
 wav={

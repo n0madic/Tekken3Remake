@@ -297,6 +297,8 @@ func _start_session() -> void:
 	if _net_replay != null:
 		Log.info("game: replaying a session log of %d frames (player %d's side), seed %d" % [_net_replay.frames(),
 			_net_replay.local_player + 1, seed])
+		if _net_replay.code_digest != SimCodeDigest.of():
+			Log.warning("game: the session log was played by another build of the game; its checkpoints may differ")
 		return
 	var s := Net.session
 	var confirmed: GameFlow = null

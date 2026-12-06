@@ -82,7 +82,7 @@ import re
 import struct
 import sys
 
-LOG_VERSION = 2
+LOG_VERSION = 3
 
 END_REASONS = ["NONE", "NORMAL", "QUIT", "LOST", "DESYNC", "INCOMPATIBLE", "PROTOCOL", "FAILED"]
 
@@ -106,7 +106,7 @@ def read_log(path):
 		sys.exit("net_smoke: %s is no session log" % path)
 	if version != LOG_VERSION:
 		sys.exit("net_smoke: %s is a session log of version %d, not %d" % (path, version, LOG_VERSION))
-	log = {"source": blob(), "sim": blob()}
+	log = {"source": blob(), "sim": blob(), "code": blob()}
 	log["seed"], log["rules"], log["english"] = take("IIB")
 	log["progress"] = blob()
 	log["local"], log["delay"], log["rollback"] = take("BBB")
@@ -122,7 +122,7 @@ def read_log(path):
 
 host, client, frames, mode = read_log(sys.argv[1]), read_log(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 problems = []
-for key in ["source", "sim", "seed", "rules", "english", "progress", "delay", "rollback"]:
+for key in ["source", "sim", "code", "seed", "rules", "english", "progress", "delay", "rollback"]:
 	if host[key] != client[key]:
 		problems.append("the sides' %s differ" % key)
 if (host["local"], client["local"]) != (0, 1):

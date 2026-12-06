@@ -8,11 +8,16 @@ extends Node
 ##
 ## Each physics tick, before the game's (priority -90; the pads are read at -100), it polls the
 ## session: packets in, pings and keepalives out, timeouts. The game then gives NetRollback its
-## word. The converted data's digest for HELLO (SimDataDigest) is computed once, in a Thread, the
-## first time a session is asked for, and the self-test (NetBench) times the simulation and its
+## word. The converted data's and the code's digests for HELLO (SimDataDigest, SimCodeDigest) are
+## computed once, in a Thread, the first time a session is asked for, and the self-test (NetBench) times the simulation and its
 ## state copy in another meanwhile; HELLO's prediction is the least of the self-test's and what the
 ## latest session's own costs afford (NetCosts, kept in `costs_path`). UPnP forwards the host's
 ## port, also in a Thread.
+##
+## A host whose player left before START (refused at HELLO, silent, gone, or quitting) waits for
+## the next one on the same port, its UPnP mapping kept: once the finished session's transport has
+## let the port go (CLOSING_MS), it listens again (`_rehost_pending`; the Network tab shows the
+## last attempt's end under its status). Only this side's own cancel or failure stops hosting.
 ##
 ## TODO: stage 3 (remake-plan.md#netplay): a WebRTC transport for the web builds.
 
@@ -59,6 +64,7 @@ var _in_game := false                      ## the game scene was loaded again fo
 var _returning := false                    ## the next game scene comes back from a session
 var _closing: NetSession                   ## a finished session whose transport still lingers
 var _closing_until := 0
+var _rehost_pending := false               ## the host listens again once `_closing` let the port go
 var _upnp_state := UpnpMapper.State.IDLE
 
 
@@ -112,6 +118,8 @@ func offered() -> bool:
 func phase() -> Phase:
 	if _queued.is_valid():
 		return Phase.PREPARING
+	if _rehost_pending:
+		return Phase.HOSTING
 	if session == null:
 		return Phase.IDLE
 	match session.state:
@@ -169,6 +177,7 @@ func cancel() -> void:
 	if session != null:
 		session.end(NetSession.EndReason.QUIT)
 		_finish()
+	_rehost_pending = false                # after `_finish`, which may ask for it
 	upnp.close()
 	changed.emit()
 
@@ -265,6 +274,9 @@ func _physics_process(_delta: float) -> void:
 		_closing.poll(now)
 		if now >= _closing_until:
 			_closing = null
+	if _rehost_pending and _closing == null:
+		_rehost_pending = false
+		_open_host(false)
 	if session == null:
 		return
 	var before := session.state
@@ -288,7 +300,7 @@ func _with_hello(then: Callable) -> void:
 	changed.emit()
 	if _digest_thread == null:
 		_digest_thread = Thread.new()
-		_digest_thread.start(SimDataDigest.compute.bind(AssetCatalog.ROOT))
+		_digest_thread.start(_digests)
 	if _bench_thread == null and bench == null:
 		_bench_thread = Thread.new()
 		_bench_thread.start(NetBench.measure.bind(0, NetBench.SELF_TEST_MS))
@@ -303,7 +315,14 @@ func _poll_digest() -> void:
 		return
 	var digests: Dictionary = _digest_thread.wait_to_finish()
 	_digest_thread = null
+	var code := digests["code"] as PackedByteArray
+	if code.is_empty():
+		# An export without the netplay digest plugin: its code is unknown, so no peer can be trusted.
+		_queued = Callable()
+		_fail("this build does not know its own code (exported without addons/netplay_digest)")
+		return
 	_hello = NetProtocol.Hello.new()
+	_hello.code_digest = code
 	_hello.source = Assets.source()
 	_hello.prediction = prediction()
 	_hello.sim_digest = digests["base"] as PackedByteArray
@@ -315,6 +334,18 @@ func _poll_digest() -> void:
 	_queued = Callable()
 	if then.is_valid():
 		then.call()
+
+
+## The Thread's work: "code", SimCodeDigest's, and SimDataDigest's digests of the converted data
+## (not computed without the code's: such a build plays nothing).
+static func _digests() -> Dictionary:
+	var code := SimCodeDigest.of()
+	if code.is_empty():
+		return {"code": code}
+	Log.info("netplay: the code digest is %s" % code.hex_encode())
+	var digests := SimDataDigest.compute(AssetCatalog.ROOT)
+	digests["code"] = code
+	return digests
 
 
 ## HELLO's prediction: the self-test's, or less when the latest session's costs afford less.
@@ -352,7 +383,8 @@ func _lagged(transport: NetTransport) -> NetTransport:
 	return LagTransport.new(transport, lag_ms, lag_loss)
 
 
-func _open_host() -> void:
+## Listens on `port`; `map`: forwards it by UPnP too (a host listening again keeps its mapping).
+func _open_host(map := true) -> void:
 	if not _valid_port():
 		return
 	var transport := EnetTransport.new()
@@ -361,7 +393,7 @@ func _open_host() -> void:
 		return
 	var config: NetProtocol.Start = host_config.call() if host_config.is_valid() else NetProtocol.Start.new()
 	_begin(NetSession.new(_lagged(transport), true, _hello, config))
-	if use_upnp:
+	if use_upnp and map:
 		upnp.open(port)
 	Log.info("netplay: hosting on UDP port %d" % port)
 
@@ -406,7 +438,19 @@ func _enter_game() -> void:
 	get_tree().change_scene_to_file.call_deferred(GAME_SCENE)
 
 
-## The session ended: its log, the reason for the message, the offline game again.
+## Whether a host goes on waiting after session `s` ended: a player had connected, the session ended
+## before START, and not by this side's own quit (a cancel, the application's end) nor its own
+## failure (it would fail again with the next player).
+static func rehosts(s: NetSession) -> bool:
+	if not s.is_host or not s.connected or s.start_message != null:
+		return false
+	if s.ended_by_peer:
+		return true
+	return s.end_reason != NetSession.EndReason.QUIT and s.end_reason != NetSession.EndReason.FAILED
+
+
+## The session ended: its log, the reason for the message, the offline game again (a host whose
+## player left before START waits for the next one: `rehosts`).
 func _finish() -> void:
 	var s := session
 	session = null
@@ -417,7 +461,11 @@ func _finish() -> void:
 		s.save_log(log_path)
 	_closing = s
 	_closing_until = Time.get_ticks_msec() + CLOSING_MS
-	upnp.close()
+	_rehost_pending = rehosts(s)
+	if _rehost_pending:
+		Log.info("netplay: the other player left before the start; hosting again on UDP port %d" % port)
+	else:
+		upnp.close()
 	Pads.solo_player = -1
 	if _in_game:
 		_in_game = false
