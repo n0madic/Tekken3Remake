@@ -70,6 +70,45 @@ func _init(flow_data: FlowData) -> void:
 	data = flow_data
 
 
+## Another flow's roll copied into this one in place (a state copy, StateCopy); the lines are new
+## copies (each frame places them anew).
+func copy_state_from(src: StaffRoll) -> void:
+	phase = src.phase
+	clock = src.clock
+	skip = src.skip
+	end = src.end
+	offset = src.offset
+	first = src.first
+	indent = src.indent
+	half = src.half
+	bright = src.bright
+	base_bright = src.base_bright
+	rgb = src.rgb
+	ramp = src.ramp
+	hold = src.hold
+	fade = src.fade
+	kind = src.kind
+	var copies: Array[Line] = []
+	for l in src.lines:
+		var c := Line.new()
+		c.text = l.text
+		c.x = l.x
+		c.y = l.y
+		c.wide = l.wide
+		c.bright = l.bright
+		c.glow = l.glow
+		c.rgb = l.rgb
+		c.width = l.width
+		copies.append(c)
+	lines = copies
+	logo_bright = src.logo_bright
+	_x0 = src._x0
+	_y = src._y
+	_width = src._width
+	_ball_new = src._ball_new
+	_anna_start = src._anna_start
+
+
 ## A new roll (the overlay just loaded): the skip and end flags start clear.
 func reset() -> void:
 	skip = 0

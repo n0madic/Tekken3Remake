@@ -209,11 +209,21 @@ func _init(fight_tables: FightTables, fight_rules: RuleSet) -> void:
 
 
 ## Another fight's state copied into this one in place (StateCopy has the rules). Tekken Ball's and
-## Tekken Force's states are not copied: netplay plays VS MODE only.
+## Tekken Force's objects are made when the source has one and this fight not (as FightPrepare makes
+## them), and dropped when the source has none.
 func copy_state_from(src: FightState, memo: StateCopy) -> void:
-	assert(src.ball == null and src.force == null, "state copy: Tekken Ball and Tekken Force are not copied")
-	ball = null
-	force = null
+	if src.ball == null:
+		ball = null
+	else:
+		if ball == null:
+			ball = TekkenBall.new(self)
+		ball.copy_state_from(src.ball, memo)
+	if src.force == null:
+		force = null
+	else:
+		if force == null:
+			force = TekkenForce.new(self, src.force.ram)
+		force.copy_state_from(src.force, memo)
 	region.copy_from(src.region)
 	progress.copy_from(src.progress)
 	for i in fighters.size():

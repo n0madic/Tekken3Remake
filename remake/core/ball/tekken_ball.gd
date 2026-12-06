@@ -119,6 +119,30 @@ func _init(fight_state: FightState) -> void:
 	t = fight_state.tables
 
 
+## Another fight's ball copied into this one in place (a state copy, StateCopy): the byte blocks in
+## place, the popups as new copies (the simulation makes and drops them as it runs), the views they
+## and the hooks keep as the destination's (StateCopy.view_matrix).
+func copy_state_from(src: TekkenBall, memo: StateCopy) -> void:
+	v.copy_from(src.v)
+	b.copy_from(src.b)
+	var copies: Array[BallPopup] = []
+	for p in src.popups:
+		var q := BallPopup.new()
+		q.text = p.text
+		q.colour = p.colour
+		q.font = p.font
+		q.frames = p.frames
+		q.rise = p.rise
+		q.point = p.point.duplicate()
+		q.view = memo.view_matrix(p.view)
+		copies.append(q)
+	popups = copies
+	_slots = src._slots.duplicate()
+	streaks = src.streaks.duplicate()
+	gauge_highlight = src.gauge_highlight
+	view = memo.view_matrix(src.view)
+
+
 ## The mode's overlay image: volley.ovl's initial data (the ball types, the sphere, the hit volume).
 func load_overlay(ram: GameRam) -> void:
 	v.bytes = ram.bytes(BASE, SIZE)

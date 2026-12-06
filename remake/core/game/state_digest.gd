@@ -4,8 +4,10 @@ extends RefCounted
 ## play the same game (the session compares one every 60 frames, and the first one before frame 0):
 ## the state and sub-state, the random generators and frame counters, the progress, the mode region
 ## and the select screens' byte blocks, the players' globals and key tables, the rules, the round,
-## the fighters' places, motion and health, and the effect pool. Not every field: a difference
-## anywhere reaches these within a few frames.
+## the fighters' places, motion and health, the effect pool, Tekken Ball's and Tekken Force's blocks,
+## and the screens' own state (the main menu, the options, Theater, the result screens, the ranking,
+## the Ogre scene, the ending's roll, the attract demonstration). Not every field: a difference
+## anywhere else reaches these within a few frames.
 
 
 static func of(g: GameFlow) -> int:
@@ -31,4 +33,37 @@ static func of(g: GameFlow) -> int:
 				f.vel_z, f.health, f.round_wins, f.pose_frame, f.move_frame, f.state, f.move_slot]:
 			h.mix(v)
 	fight.effects.mix_into(h)
+	_mix_modes(h, g)
 	return h.value
+
+
+## The modes' blocks and the screens' state, which a fight may never read back.
+static func _mix_modes(h: FnvHash, g: GameFlow) -> void:
+	var fight := g.fight
+	h.mix(int(fight.ball != null) | int(fight.force != null) << 1 | int(g.performance != null) << 2)
+	if fight.ball != null:
+		h.mix_bytes(fight.ball.v.bytes)
+		h.mix_bytes(fight.ball.b.bytes)
+	if fight.force != null:
+		h.mix_bytes(fight.force.v.bytes)
+	for block: ByteBlock in [g.results.state, g.ranking.table, g.ranking.name]:
+		h.mix_bytes(block.bytes)
+	var options := g.options
+	var ogre := g.match_flow.ogre
+	var roll := g.ending.roll
+	for v: int in [g.menu.chosen, g.menu.players, options.page, options.card_state, g.theater.kind,
+			g.theater.cursor, g.theater.focus, ogre.state, ogre.frame, ogre.cursor, roll.phase, roll.clock,
+			roll.end, g.performance_demo]:
+		h.mix(v)
+	h.mix_ints(options.cursors)
+	h.mix_ints(options.subs)
+	for key in options.keys:
+		h.mix(key.selected)
+		h.mix(key.used)
+	var p := g.performance
+	if p != null:
+		for v: int in [p.phase, p.frame, p.cursor, p.fade_level]:
+			h.mix(v)
+		for sf in p.fighters:
+			h.mix(sf.state)
+			h.mix(sf.fighter.pose_frame)

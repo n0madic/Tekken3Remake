@@ -221,6 +221,7 @@ func _init(fight_state: FightState) -> void:
 ## Another fight's camera copied into this one in place (a state copy, StateCopy); the framing shape
 ## and the tables are configuration, the hit script and the thrower's move shared data.
 func copy_state_from(src: CameraDirector, memo: StateCopy) -> void:
+	memo.put(src.view, view)                # the attract performance keeps it (its set-up view)
 	view.copy_state_from(src.view)
 	h = src.h
 	h_min = src.h_min

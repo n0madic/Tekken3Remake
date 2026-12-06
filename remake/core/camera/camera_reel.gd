@@ -29,6 +29,15 @@ func _init(motion_bank: MotionBank, offsets: PackedInt32Array, camera_tables: Ca
 	tables = camera_tables
 
 
+## Another reel of the same streams copied into this one in place (a state copy, StateCopy).
+func copy_state_from(src: CameraReel) -> void:
+	stream = src.stream
+	next_frame = src.next_frame
+	sample = src.sample.duplicate()
+	sample_starts_stream = src.sample_starts_stream
+	chooses = src.chooses
+
+
 ## Starts the reel from its first stream (FUN_800673E4(1)).
 func start() -> void:
 	chooses += 1

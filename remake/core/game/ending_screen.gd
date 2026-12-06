@@ -20,6 +20,12 @@ func _init(flow: GameFlow) -> void:
 	roll = StaffRoll.new(flow.data)
 
 
+## Another flow's ending copied into this one in place (a state copy, StateCopy).
+func copy_state_from(src: EndingScreen) -> void:
+	roll.copy_state_from(src.roll)
+	all_movies = src.all_movies
+
+
 ## The screen overlay was loaded: its flags start clear.
 func loaded() -> void:
 	roll.reset()

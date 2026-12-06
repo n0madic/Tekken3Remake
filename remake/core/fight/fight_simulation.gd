@@ -78,6 +78,9 @@ func _init(fight_content: FightContent, fight_setup: FightSetup, rules: RuleSet)
 ## clears them first).
 func copy_state_from(src: FightSimulation, memo: StateCopy) -> void:
 	memo.solver = animation.solver
+	# Tekken Ball's and Tekken Force's popups keep the view of the frame that placed them.
+	memo.put(src.view, view)
+	memo.put(src.fighter_view, fighter_view)
 	fight.copy_state_from(src.fight, memo)
 	loads = src.loads
 	model_loads = src.model_loads.duplicate()

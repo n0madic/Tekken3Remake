@@ -48,6 +48,29 @@ class ScriptedMove:
 	var end := 0
 	var frame := 0
 
+	func copy_state_from(src: ScriptedMove) -> void:
+		active = src.active
+		slot = src.slot
+		end = src.end
+		frame = src.frame
+
+
+## Another flow's scene copied into this one in place (a state copy, StateCopy).
+func copy_state_from(src: OgreScene) -> void:
+	state = src.state
+	frame = src.frame
+	events = src.events.duplicate(true)
+	cursor = src.cursor
+	fade_on = src.fade_on
+	fade_level = src.fade_level
+	fade_speed = src.fade_speed
+	black = src.black
+	letterbox = src.letterbox
+	fade_drawn = src.fade_drawn
+	reel_over = src.reel_over
+	for i in moves.size():
+		moves[i].copy_state_from(src.moves[i])
+
 
 ## FUN_800B4168: the scene's set-up.
 func setup() -> void:

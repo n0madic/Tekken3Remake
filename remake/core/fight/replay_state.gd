@@ -97,7 +97,7 @@ func _init() -> void:
 ## is copied only where a mispredicted frame can have written it: the source has stepped past the
 ## first such frame, so they lie within RING_WINDOW slots of its recording slot, or from slot 0 on
 ## when a predicted round start reset the ring. The sounds (written ahead of the recording slot),
-## the saved live state and the effect log are copied whole; Tekken Ball's ring is not (VS only).
+## the saved live state, the effect log and Tekken Ball's ring (30 frames) are copied whole.
 func copy_state_from(src: ReplayState) -> void:
 	stage = src.stage
 	mode = src.mode
@@ -122,6 +122,8 @@ func copy_state_from(src: ReplayState) -> void:
 			if absi(i - src.record) > window and absi(i + FRAMES - src.record) > window:
 				(mine[i] as Frame).copy_state_from(theirs[i] as Frame)
 	effect_log.copy_state_from(src.effect_log)
+	for i in BALL_FRAMES:
+		balls[i] = src.balls[i].duplicate()
 
 
 ## ReplayInit(0) at a mode start: the replay's stage word; started from the attract

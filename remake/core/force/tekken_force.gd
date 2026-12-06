@@ -126,6 +126,11 @@ class ForcePopup:
 	var view: ViewMatrix
 	var until := 0                     ## the level clock at which it ends
 
+	func copy_state_from(src: ForcePopup, memo: StateCopy) -> void:
+		point = src.point.duplicate()
+		view = memo.view_matrix(src.view)
+		until = src.until
+
 var fight: FightState:                 ## held weakly: FightState owns this object
 	get: return _fight.get_ref() as FightState
 var _fight: WeakRef
@@ -145,6 +150,18 @@ func _init(fight_state: FightState, overlay: GameRam) -> void:
 	t = fight_state.tables
 	ram = overlay
 	v.bytes = overlay.bytes(BASE, SIZE)
+
+
+## Another fight's Tekken Force state copied into this one in place (a state copy, StateCopy); the
+## overlay's tables stay this object's.
+func copy_state_from(src: TekkenForce, memo: StateCopy) -> void:
+	v.copy_from(src.v)
+	script_bytes = src.script_bytes.duplicate()
+	for i in slot_popups.size():
+		slot_popups[i].copy_state_from(src.slot_popups[i], memo)
+	for i in item_popups.size():
+		item_popups[i].copy_state_from(src.item_popups[i], memo)
+	_slot_timers = src._slot_timers.duplicate()
 
 
 # ==== byte access by game address =================================================================

@@ -7,8 +7,6 @@ extends TestSuite
 const SLOW := true                  ## the runner's --quick leaves the trace comparisons out
 const DISC_DATA := true
 const MAX_REPORTED := 30
-const REFILL_RULE := 4               ## flow_trace.py's refill header: HEALTH, REFILL_BELOW, TIMER_BELOW, TIMER_REFILL
-const DRAIN_RULE := 3                ## flow_trace.py's drain header: HEALTH, IS_CPU, DRAIN_TO
 ## The camera director's globals kept across matches, compared in every fight frame where the
 ## trace has them (address, size; negative: signed).
 const DIRECTOR_GLOBALS := [["intro counter", 0x8009892C, -4], ["winner style", 0x800A0844, -4]]
@@ -57,7 +55,6 @@ const FIGHTER_FIELDS := [
 	["roundWins", 0x44, -2], ["posX", 0x00, -4], ["posZ", 0x08, -4], ["poseFrame", 0x58, -2],
 ]
 
-var _enbu: EnbuAssets
 var _options_page := -1
 
 
@@ -173,27 +170,18 @@ func test_ogre() -> void:
 func test_ogre_scene_fades_to_white() -> void:
 	if not require(FlowTrace.path("ogre"), "run tools/research/flow_trace.py first"):
 		return
-	var trace := FlowTrace.load_scenario("ogre")
-	var flow := imported_flow((trace.header["scenario"] as Dictionary)["seed"] as int)
+	var played := TraceFlow.new(FlowTrace.load_scenario("ogre"))
+	var trace := played.trace
+	var flow := imported_flow(played.seed())
 	if flow == null:
 		return
-	if _enbu == null:
-		_enbu = EnbuAssets.load_from(AssetCatalog.ROOT)
-	flow.performance_factory = _enbu.performance
-	for poke in trace.pokes():
-		flow.progress.put8(poke[0] - GameProgress.BASE, poke[1])
-	var refill: Variant = trace.header.get("refill")
-	var drain: Variant = trace.header.get("drain")
+	played.prepare(flow)
 	var levels := PackedInt32Array()
 	var frames_in_scene := 0
 	for frame in trace.frames:
 		var pads := PackedInt32Array([trace.pad(frame, 0), trace.pad(frame, 1)])
 		var in_scene := flow.state == GameFlow.State.FIGHT and flow.sub == 17
-		_step_flow(flow, pads)
-		if refill != null:
-			_refill(flow, refill as Array)
-		if drain != null:
-			_drain(flow, drain as Array)
+		played.frame(flow, pads)
 		if in_scene:
 			frames_in_scene += 1
 			levels.append(flow.fades[0] if not flow.fades.is_empty() else -1)
@@ -217,24 +205,18 @@ func test_ogre_scene_fades_to_white() -> void:
 func test_ogre_scene_draws_only_stepped_fighters() -> void:
 	if not require(FlowTrace.path("ogre"), "run tools/research/flow_trace.py first"):
 		return
-	var trace := FlowTrace.load_scenario("ogre")
-	var flow := imported_flow((trace.header["scenario"] as Dictionary)["seed"] as int)
+	var played := TraceFlow.new(FlowTrace.load_scenario("ogre"))
+	var trace := played.trace
+	var flow := imported_flow(played.seed())
 	if flow == null:
 		return
-	if _enbu == null:
-		_enbu = EnbuAssets.load_from(AssetCatalog.ROOT)
-	flow.performance_factory = _enbu.performance
-	for poke in trace.pokes():
-		flow.progress.put8(poke[0] - GameProgress.BASE, poke[1])
-	var drain: Variant = trace.header.get("drain")
+	played.prepare(flow)
 	var masks := PackedInt32Array()
 	var after := -1
 	for frame in trace.frames:
 		var pads := PackedInt32Array([trace.pad(frame, 0), trace.pad(frame, 1)])
 		var in_scene := flow.state == GameFlow.State.FIGHT and flow.sub == 17
-		_step_flow(flow, pads)
-		if drain != null:
-			_drain(flow, drain as Array)
+		played.frame(flow, pads)
 		if in_scene or flow.sub == 17:
 			masks.append(flow.fight.undrawn_mask)
 		elif not masks.is_empty():
@@ -257,29 +239,29 @@ func test_practice_command_list_and_escape() -> void:
 	if flow == null:
 		return
 	for frame in PRACTICE_FREE_PAGE:
-		_step_flow(flow, PackedInt32Array([trace.pad(frame, 0), trace.pad(frame, 1)]))
+		TraceFlow.step(flow, PackedInt32Array([trace.pad(frame, 0), trace.pad(frame, 1)]))
 	var s := flow.practice.s
 	expect(s.u8(PracticeMode.PAUSED) != 0 and s.u8(PracticeMode.MENU_DELAY) == 0, "the FREE page takes input")
 	var idle := PackedInt32Array([0, 0])
 	var player := s.u8(PracticeMode.PLAYER)
 	for pad: int in [0x4000, 0, 0x40, 0]:
-		_step_flow(flow, PackedInt32Array([pad, 0] if player == 0 else [0, pad]))
+		TraceFlow.step(flow, PackedInt32Array([pad, 0] if player == 0 else [0, pad]))
 	expect_equal(s.u8(PracticeMode.COMMAND_LIST), 1, "COMMAND LIST turned on")
 	var shown: SimEvents.Event = null
 	for i in 5:
-		_step_flow(flow, idle)
+		TraceFlow.step(flow, idle)
 		shown = flow.sim.events.first(SimEvents.Kind.MOVE_LIST)
 	expect(shown != null, "the list is shown")
 	if shown != null:
 		expect_equal(shown.a, 1 << player, "the player's list (the dummy is not on CONTROLLER)")
-	_step_flow(flow, PackedInt32Array([PadState.START, 0] if player == 0 else [0, PadState.START]))
+	TraceFlow.step(flow, PackedInt32Array([PadState.START, 0] if player == 0 else [0, PadState.START]))
 	expect_equal(s.u8(PracticeMode.COMMAND_LIST), 0, "Start turns it off")
 	expect(s.u8(PracticeMode.MENU_DELAY) != 0, "the menu is inert again")
 	flow.escape_pressed = true
-	_step_flow(flow, idle)
+	TraceFlow.step(flow, idle)
 	expect(flow.escape_pressed, "Escape waits for the menu")
 	for i in 6:
-		_step_flow(flow, idle)
+		TraceFlow.step(flow, idle)
 	expect(not flow.escape_pressed, "Escape taken")
 	expect_equal(s.u8(PracticeMode.PAUSED), 0, "Escape leaves the menu as OK")
 
@@ -296,22 +278,22 @@ func test_menu_exit_stops_music() -> void:
 	var music := -1
 	var frame := 0
 	while flow.state != GameFlow.State.SELECT and frame < trace.frames:
-		_step_flow(flow, PackedInt32Array([trace.pad(frame, 0), trace.pad(frame, 1)]))
+		TraceFlow.step(flow, PackedInt32Array([trace.pad(frame, 0), trace.pad(frame, 1)]))
 		music = _music_after(flow.sim.events, music)
 		frame += 1
 	var idle := PackedInt32Array([0, 0])
 	for i in 60:
-		_step_flow(flow, idle)
+		TraceFlow.step(flow, idle)
 		music = _music_after(flow.sim.events, music)
 	expect_equal(flow.state, GameFlow.State.SELECT, "on the character select")
 	expect_equal(music, CharacterSelect.MUSIC_SELECT, "the select music plays")
 	for pads: PackedInt32Array in [PackedInt32Array([PadState.START, 0]), PackedInt32Array([0x900, 0])]:
-		_step_flow(flow, pads)
+		TraceFlow.step(flow, pads)
 		music = _music_after(flow.sim.events, music)
 	for i in 120:
 		if flow.state == GameFlow.State.MENU:
 			break
-		_step_flow(flow, idle)
+		TraceFlow.step(flow, idle)
 		music = _music_after(flow.sim.events, music)
 	expect_equal(flow.state, GameFlow.State.MENU, "back on the main menu")
 	expect_equal(music, -1, "the music stopped")
@@ -329,7 +311,7 @@ func test_vs_pictures_stop_music() -> void:
 	var music := -1
 	var selected := false
 	for frame in trace.frames:
-		_step_flow(flow, PackedInt32Array([trace.pad(frame, 0), trace.pad(frame, 1)]))
+		TraceFlow.step(flow, PackedInt32Array([trace.pad(frame, 0), trace.pad(frame, 1)]))
 		music = _music_after(flow.sim.events, music)
 		selected = selected or (flow.state == GameFlow.State.SELECT and music == CharacterSelect.MUSIC_SELECT)
 		if selected and flow.state == GameFlow.State.VS and flow.sub >= 2:
@@ -423,53 +405,25 @@ static func _music_after(events: SimEvents, music: int) -> int:
 	return music
 
 
-## One frame as the harness plays it: its movies end on their first frame.
-static func _step_flow(flow: GameFlow, pads: PackedInt32Array) -> void:
-	flow.step(pads)
-	while flow.movie_blocking:
-		flow.movie_result = 1
-		flow.step(pads)
-	if flow.movie_started >= 0:
-		flow.movie_result = 1
-
-
 
 ## `watch(flow, trace, frame) -> bool` runs after each frame that matched the trace; the run ends
 ## when it returns true.
 func _run(scenario: String, watch := Callable()) -> void:
 	if not require(FlowTrace.path(scenario), "run tools/research/flow_trace.py first"):
 		return
-	var trace := FlowTrace.load_scenario(scenario)
-	var flow := imported_flow((trace.header["scenario"] as Dictionary)["seed"] as int)
+	var played := TraceFlow.new(FlowTrace.load_scenario(scenario))
+	var trace := played.trace
+	var outdated := played.outdated()
+	if not outdated.is_empty():
+		expect(false, "%s: %s" % [scenario, outdated])
+		return
+	var flow := imported_flow(played.seed())
 	if flow == null:
 		return
-	if _enbu == null:
-		_enbu = EnbuAssets.load_from(AssetCatalog.ROOT)
-	flow.performance_factory = _enbu.performance
-	for poke in trace.pokes():
-		flow.progress.put8(poke[0] - GameProgress.BASE, poke[1])
-	var refill: Variant = trace.header.get("refill")
-	if refill != null and (refill as Array).size() != REFILL_RULE:
-		expect(false, "%s: an older refill rule %s; re-record it with tools/research/flow_trace.py" % [scenario, refill])
-		return
-	var drain: Variant = trace.header.get("drain")
-	if drain != null and (drain as Array).size() != DRAIN_RULE:
-		expect(false, "%s: an older drain rule %s; re-record it with tools/research/flow_trace.py" % [scenario, drain])
-		return
+	played.prepare(flow)
 	var compare := FighterCompare.new(trace)
 	for frame in trace.frames:
-		var pads := PackedInt32Array([trace.pad(frame, 0), trace.pad(frame, 1)])
-		flow.step(pads)
-		# The harness's movies end on their first frame.
-		while flow.movie_blocking:
-			flow.movie_result = 1
-			flow.step(pads)
-		if flow.movie_started >= 0:
-			flow.movie_result = 1
-		if refill != null:
-			_refill(flow, refill as Array)
-		if drain != null:
-			_drain(flow, drain as Array)
+		played.frame(flow, played.pads(frame))
 		_uninitialised_results(flow, trace, frame)
 		_uninitialised_ball(flow, trace, frame)
 		var lines := _differences(flow, trace, frame)
@@ -482,36 +436,6 @@ func _run(scenario: String, watch := Callable()) -> void:
 			return
 		if watch.is_valid() and watch.call(flow, trace, frame) as bool:
 			return
-
-
-## flow_trace.refill: the player's health back to its maximum and, while the round runs, the timer
-## back to a minute when they run low in a Tekken Force fight, after the frame (as the harness
-## does). `rule`: the health field, the health and timer limits, the timer's refill.
-static func _refill(flow: GameFlow, rule: Array) -> void:
-	if flow.state != GameFlow.State.FIGHT or flow.region.mode != 8:
-		return
-	var below: int = rule[1]
-	var f := flow.fight.fighters[0]
-	if f.health > 0 and f.health < below:
-		f.health = f.health_max
-	if flow.fight.round_state != 1:
-		return
-	var timer_below: int = rule[2]
-	var timer_refill: int = rule[3]
-	if flow.fight.timer > 0 and flow.fight.timer < timer_below:
-		flow.fight.timer = timer_refill
-
-
-## flow_trace.drain: while a round runs, a CPU fighter's health down to the rule's limit, after
-## the frame (as the harness does). `rule`: the health field, the CPU flag field, the limit.
-static func _drain(flow: GameFlow, rule: Array) -> void:
-	if flow.state != GameFlow.State.FIGHT or flow.fight.round_state != 1:
-		return
-	var limit: int = rule[2]
-	for i in 2:
-		var f := flow.fight.fighters[i]
-		if f.is_cpu != 0 and f.health > limit:
-			f.health = limit
 
 
 ## Tekken Ball and Tekken Force: all three records field by field (FighterCompare), the ball and

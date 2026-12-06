@@ -79,6 +79,18 @@ func movie_name(i: int) -> String:
 	return str(names[which - 1])
 
 
+## Another flow's Theater copied into this one in place (a state copy, StateCopy); whether music is
+## available is this flow's configuration.
+func copy_state_from(src: TheaterScreen) -> void:
+	kind = src.kind
+	disc = src.disc
+	movie = src.movie
+	track = src.track
+	cursor = src.cursor
+	top = src.top
+	focus = src.focus
+
+
 ## FUN_80111A08.
 func reset() -> void:
 	cursor = 0

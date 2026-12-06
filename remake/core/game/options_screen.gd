@@ -42,6 +42,15 @@ class KeyRow:
 	var layout := PackedInt32Array()
 	var colour := 0
 
+	func copy_state_from(src: KeyRow) -> void:
+		state = src.state
+		button = src.button
+		mask = src.mask
+		open = src.open
+		layer = src.layer
+		layout = src.layout.duplicate()
+		colour = src.colour
+
 
 ## A player's key configuration (0x1E8 bytes in the game).
 class KeyRecord:
@@ -57,6 +66,20 @@ class KeyRecord:
 	var repeat := 0
 	var used := 0                    ## the actions in use (bit per action)
 	var rows: Array[KeyRow] = []
+
+	func copy_state_from(src: KeyRecord) -> void:
+		player = src.player
+		selected = src.selected
+		armed = src.armed
+		busy = src.busy
+		pad_kind = src.pad_kind
+		x = src.x
+		y = src.y
+		held = src.held
+		repeat = src.repeat
+		used = src.used
+		for i in rows.size():
+			rows[i].copy_state_from(src.rows[i])
 
 
 var page := 0                        ## 0x800EC5E8
@@ -80,6 +103,25 @@ func _init(flow: GameFlow) -> void:
 		for i in KEY_ROWS:
 			rec.rows.append(KeyRow.new())
 		keys.append(rec)
+
+
+## Another flow's options copied into this one in place (a state copy, StateCopy); the card writer
+## is this flow's configuration.
+func copy_state_from(src: OptionsScreen) -> void:
+	page = src.page
+	cursors = src.cursors.duplicate()
+	subs = src.subs.duplicate()
+	card_state = src.card_state
+	for i in keys.size():
+		keys[i].copy_state_from(src.keys[i])
+	record_page = src.record_page
+	record_tops = src.record_tops.duplicate()
+	var lists: Array[PackedInt32Array] = []
+	for l in src.record_lists:
+		lists.append(l.duplicate())
+	record_lists = lists
+	record_total = src.record_total
+	modes = src.modes.duplicate()
 
 
 func items(p: int) -> Array:

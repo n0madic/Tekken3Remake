@@ -18,9 +18,9 @@ extends RefCounted
 ## - configuration (callables, weak references, systems, rules, flow data, fight content), computed
 ##   properties and the outputs a step clears before it writes them are not copied.
 ##
-## Only VS MODE's state is copied: no Tekken Ball or Tekken Force, no Ogre scene, none of the screens
-## VS MODE never shows (asserted where it matters). The destination steps at least one frame before
-## it is drawn: until then its outputs (sounds, fades, texts) are still those of its own last frame.
+## Every mode's state is copied (a frame waiting for a movie is not: sessions play none). The
+## destination steps at least one frame before it is drawn: until then its outputs (sounds, fades,
+## texts) are still those of its own last frame.
 ## tests/core/test_state_copy.gd proves the copy complete and a rollback equal to a straight run.
 
 ## The deepest misprediction a copy supports: the live flow runs at most this many frames past the
@@ -78,6 +78,31 @@ func joint_frames(frames: Array[JointFrame]) -> Array[JointFrame]:
 	for i in frames.size():
 		out[i] = joint_frame(frames[i])
 	return out
+
+
+## The destination's copy of a view: the simulation's own views map to the destination's (registered
+## first, FightSimulation), a view kept from an earlier frame (a popup's) is copied once.
+func view_matrix(src: ViewMatrix) -> ViewMatrix:
+	if src == null:
+		return null
+	var dst := _copies.get(src) as ViewMatrix
+	if dst == null:
+		dst = ViewMatrix.new()
+		dst.copy_state_from(src)
+		_copies[src] = dst
+	return dst
+
+
+## The destination's copy of a camera view: the fight camera's own view maps to the destination's
+## (registered first, CameraDirector), another is copied once (a view kept as two fields stays one).
+func camera_view(src: CameraView) -> CameraView:
+	if src == null:
+		return null
+	var dst := _copies.get(src) as CameraView
+	if dst == null:
+		dst = src.copy()
+		_copies[src] = dst
+	return dst
 
 
 func joint_frame(src: JointFrame) -> JointFrame:

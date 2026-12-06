@@ -1,11 +1,13 @@
 extends TestSuite
 ## GameFlow.copy_state_from, rollback netplay's state copy (StateCopy).
 ##
-## Completeness: every field of a source state in a fight is changed to a new value (fighter
-## references to another fighter, move rows to new rows), the state is copied into a flow at boot
-## and again into one in a fight, and the two states then match field by field, objects shared
-## within each state alike, sharing no object or packed array but the shared data. The fields a copy
-## leaves alone are listed in NOT_COPIED, each with its reason.
+## Completeness: every field of a source state is changed to a new value (fighter references to
+## another fighter, move rows to new rows), the state is copied into a flow at boot and again into
+## one in a fight, and the two states then match field by field, objects shared within each state
+## alike, sharing no object or packed array but the shared data. The sources are in a VS MODE fight,
+## a Tekken Ball fight, a Tekken Force fight and the attract demonstration's performance; the screens
+## of every mode are changed with them. The fields a copy leaves alone are listed in NOT_COPIED, each
+## with its reason.
 ##
 ## Rollback: a flow A runs straight on the true pads; a confirmed flow S follows the true pads some
 ## frames behind; a live flow L runs 1–8 frames ahead of S on pads that are wrong from some frame on,
@@ -19,15 +21,14 @@ extends TestSuite
 const SLOW := true
 const DISC_DATA := true
 
-## The fields a copy does not take, per class: configuration (the destination keeps its own),
-## outputs a step clears before it writes them, and what VS MODE never reaches.
+## The fields a copy does not take, per class: configuration (the destination keeps its own) and
+## outputs a step clears before it writes them.
 const NOT_COPIED := {
 	"GameFlow": [
 		"content", "data", "rules", "modes", "movies_available", "performance_factory", "performance_frames",
 		"card_loader",                                   # configuration
 		"presents_mode", "picture", "fades", "movie_started", "performed", "texts", "save_requested",
 		"quit_requested",                                # outputs of the frame
-		"ranking", "results", "ending", "theater", "options",   # screens outside VS MODE
 	],
 	"RuleSet": ["*"],                                    # configuration
 	"PoseSolver": ["*"],                                 # a system (its rules' arm bend)
@@ -35,9 +36,19 @@ const NOT_COPIED := {
 	"FighterAnimation": ["look_base"],                   # a constant matrix built once
 	"CameraDirector": ["byte_cut", "shape", "swing_limits"],   # constants the arcade's camera replaces
 	"CpuOpponent": ["step_buttons"],                     # a constant the arcade's CPU replaces
-	"ReplayState": ["balls"],                            # the Tekken Ball's ring (mode 7)
-	"MatchFlow": ["ogre"],                               # the True Ogre scene of the Arcade
+	"TheaterScreen": ["music_available"],                # configuration (the build's music)
+	# The performance's demonstration and models (the flow's factory makes them), and the frame's events.
+	"EnbuPerformance": ["demo", "motions", "fighter_tables", "pose_tables", "models", "events"],
+	"CameraReel": ["bank", "streams", "tables"],         # the demonstration's reel
+	"FighterSkeleton": ["solver", "tables", "offsets", "parents", "scale"],   # the model's
 }
+## Fields the mutator leaves alone: the copy's preconditions and the keys it makes objects by.
+const KEPT := {
+	"GameFlow": ["movie_blocking", "performance_demo"],
+	"FightState": ["slots"],                             # the round's merged move index, shared by reference
+	"ScriptedFighter": ["model_costume"],
+}
+const MODE_FLOW_FRAMES := 20000         ## frames at most to reach a mode's fight or the performance
 
 const FIGHT_FRAMES := 120               ## frames of the fight before the source state is taken
 const FRAME_LIMIT := 6000               ## the straight run's frames at most
@@ -80,7 +91,9 @@ class Mutator:
 			match typeof(v):
 				TYPE_OBJECT:
 					var ob := v as Object
-					if ob is FighterState:
+					# A reference to a fight's record points at another; a fighter of its own
+					# (the attract demonstration's) is changed field by field.
+					if ob is FighterState and fighters.has(ob):
 						o.set(name, fighters[rng.randi_range(0, fighters.size() - 1)])
 					elif ob is MoveRow:
 						o.set(name, _row())
@@ -386,12 +399,68 @@ func test_copy_is_complete() -> void:
 	_expect_copy(source, target, "into the same flow again")
 
 
+## The modes' own state: a Tekken Ball fight and a Tekken Force fight copied into a flow at boot,
+## into a VS MODE fight and into each other (the ball or the level made, kept, dropped).
+func test_copy_of_the_modes_is_complete() -> void:
+	if not require(AssetCatalog.ROOT.path_join("tables/flow.json")):
+		return
+	var content := FightContent.load_from(AssetCatalog.ROOT)
+	var data := FlowData.load_from(AssetCatalog.ROOT.path_join("tables/flow.json"))
+	var ball := _fight_flow(content, data, 6, 13, GameMode.BALL)
+	var force := _fight_flow(content, data, 7, 14, GameMode.FORCE)
+	if not expect(ball.fight.ball != null and force.fight.force != null, "a Tekken Ball and a Tekken Force fight"):
+		return
+	# Two popups over the ball: one placed this frame (the simulation's view), one earlier.
+	for view: ViewMatrix in [ball.sim.view, ViewMatrix.new()]:
+		var popup := TekkenBall.BallPopup.new()
+		popup.view = view
+		ball.fight.ball.popups.append(popup)
+		ball.fight.ball._slots.append(ball.fight.ball.popups.size() - 1)
+	_mutate(ball, 23)
+	_mutate(force, 24)
+	var target := GameFlow.new(content, data, RuleSet.original(), 78)
+	_expect_copy(ball, target, "Tekken Ball into a flow at boot")
+	_expect_copy(force, target, "Tekken Force into the Tekken Ball copy")
+	var vs := _fight_flow(content, data, 8, 15)
+	_expect_copy(ball, vs, "Tekken Ball into a VS MODE fight")
+	_mutate(ball, 25)
+	_expect_copy(ball, vs, "Tekken Ball into the same flow again")
+	var plain := _fight_flow(content, data, 10, 16)
+	_expect_copy(plain, vs, "VS MODE into the Tekken Ball copy")
+
+
+## The attract demonstration's performance, copied into a flow at boot (which makes its own through
+## its factory) and into the same flow again, and dropped by a copy of a flow in a fight.
+func test_copy_of_the_performance_is_complete() -> void:
+	if not require(AssetCatalog.ROOT.path_join("tables/flow.json")):
+		return
+	var content := FightContent.load_from(AssetCatalog.ROOT)
+	var data := FlowData.load_from(AssetCatalog.ROOT.path_join("tables/flow.json"))
+	var enbu := EnbuAssets.load_from(AssetCatalog.ROOT)
+	var source := GameFlow.new(content, data, RuleSet.original(), 17)
+	source.movies_available = false
+	source.performance_factory = enbu.performance
+	for frame in MODE_FLOW_FRAMES:
+		if source.performance != null and source.performance.frame > 120:
+			break
+		source.step(PackedInt32Array([0, 0]))
+	if not expect(source.performance != null and source.performance.frame > 120, "the performance plays"):
+		return
+	_mutate(source, 26)
+	var target := GameFlow.new(content, data, RuleSet.original(), 79)
+	target.performance_factory = enbu.performance
+	_expect_copy(source, target, "the performance into a flow at boot")
+	expect(target.performance.backdrop == target.fight.backdrop, "the performance turns the fight's panorama")
+	_mutate(source, 27)
+	_expect_copy(source, target, "the performance into the same flow again")
+	_expect_copy(_fight_flow(content, data, 11, 18), target, "a fight into the performance's copy")
+
+
 func _mutate(flow: GameFlow, seed: int) -> void:
 	var mutator := Mutator.new()
 	mutator.rng.seed = seed
 	mutator.fighters = flow.fight.fighters
-	# The copy's preconditions (StateCopy) and the round's merged move index, shared by reference.
-	mutator.keep = {"GameFlow": ["movie_blocking"], "FightState": ["slots"]}
+	mutator.keep = KEPT
 	mutator.object(flow)
 
 
@@ -400,7 +469,7 @@ func _expect_copy(source: GameFlow, target: GameFlow, what: String) -> void:
 	var ring_before := _ring_lines(target)
 	target.copy_state_from(source)
 	var ignore := NOT_COPIED.duplicate()
-	ignore["ReplayState"] = (NOT_COPIED["ReplayState"] as Array) + ["frames"]
+	ignore["ReplayState"] = ["frames"]                 # the ring, checked slot by slot below
 	for line in StateDump.differences(source, target, ignore):
 		failures.append("%s: %s" % [what, line])
 	for path in StateDump.shared_paths(source, target, NOT_COPIED):
@@ -447,18 +516,23 @@ func _expect_configuration(target: GameFlow, what: String) -> void:
 	for f in target.fight.fighters:
 		if f.body != null:
 			expect(f.body.attachments.solver == sim.animation.solver, "%s: the bodies use the flow's pose solver" % what)
+	if target.fight.ball != null:
+		expect(target.fight.ball.fight == target.fight, "%s: the ball is the flow's fight's" % what)
+	if target.fight.force != null:
+		expect(target.fight.force.fight == target.fight, "%s: the level is the flow's fight's" % what)
+	expect(target.match_flow.ogre.g == target and target.ending.roll.data == target.data, "%s: the screens keep their flow" % what)
 
 
-## A VS MODE flow FIGHT_FRAMES frames into its fight, on seeded random pads.
-func _fight_flow(content: FightContent, data: FlowData, seed: int, pad_seed: int) -> GameFlow:
+## A flow of `mode` (VS MODE by default) FIGHT_FRAMES frames into its fight, on seeded random pads.
+func _fight_flow(content: FightContent, data: FlowData, seed: int, pad_seed: int, mode := GameMode.VS) -> GameFlow:
 	var flow := GameFlow.new(content, data, RuleSet.original(), seed)
 	flow.movies_available = false
 	ProgressRules.open_all(flow.progress)
-	flow.menu.start_from_boot(GameMode.VS, 1)
+	flow.menu.start_from_boot(mode, 1)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = pad_seed
 	var frames := 0
-	while not flow.showing_fight() and frames < 5000:
+	while not flow.showing_fight() and frames < MODE_FLOW_FRAMES:
 		flow.step(PackedInt32Array([rng.randi() & 0x0FFF | (0x6000 if rng.randf() < 0.5 else 0), rng.randi() & 0x0FFF]))
 		frames += 1
 	for i in FIGHT_FRAMES:

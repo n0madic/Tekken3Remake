@@ -39,6 +39,17 @@ func _init(pose_tables: PoseTables, model: CharacterModel, fighter_tables: Fight
 		joints.append(JointFrame.new())
 
 
+## Another skeleton of the same model copied into this one in place (a state copy, StateCopy): the
+## joint frames through the memo (a rebound skeleton shares its predecessor's frames), the swinging
+## attachments with this skeleton's solver.
+func copy_state_from(src: FighterSkeleton, memo: StateCopy) -> void:
+	local_slots = src.local_slots.duplicate(true)
+	root = memo.joint_frame(src.root)
+	joints = memo.joint_frames(src.joints)
+	if attachments != null and src.attachments != null:
+		attachments.copy_state_from(src.attachments, solver)
+
+
 ## Root displacement of a pose vector (AnimDecodeRoot × model scale, AnimScaleRoot).
 func root_displacement(pose: PackedInt32Array) -> PackedInt32Array:
 	return PackedInt32Array([

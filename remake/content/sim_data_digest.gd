@@ -7,8 +7,9 @@ extends RefCounted
 ## The files are the loaders' own, by their folders and names: FightContent (load_from, bank,
 ## model, mode_ram, level_script, move_text), FightTables and FlowData (`tables/`), MotionBank
 ## (`motion/`), CharacterModel (`characters/costume_*/model.json`, `mesh.bin.gz`), GameRam
-## (`screens/ram.json` and the images it lists) and the Tekken Force level scripts
-## (`stages/<letter>/level.bin`). Presentation-only files (pictures, textures, music, movies, the
+## (`screens/ram.json` and the images it lists), the Tekken Force level scripts
+## (`stages/<letter>/level.bin`) and the attract demonstrations' scripts (`enbu/enbu.json`,
+## EnbuAssets). Presentation-only files (pictures, textures, music, movies, the
 ## stages' looks, the texture index) are left out. The move lists, which `core` reads in the
 ## language shown, have digests of their own: the Japanese ones and the USA release's English ones.
 ##
@@ -27,6 +28,7 @@ const SCREENS := "screens"               ## FightContent.mode_ram: GameRam.load_
 const RAM_INDEX := "ram.json"            ## GameRam.load_from: the images its entries name by "file"
 const STAGES := "stages"
 const LEVEL_SCRIPT := "level.bin"        ## FightContent.level_script: `stages/<letter>/level.bin`
+const ENBU_SCRIPTS := "enbu/enbu.json"   ## EnbuAssets.load_from: the attract demonstrations
 const IGNORED_SUFFIXES: Array[String] = [".import", ".remap", ".uid"]   ## Godot's files beside the data
 const CHUNK := 1 << 20                   ## bytes hashed per read
 
@@ -69,6 +71,7 @@ static func _sim_files(root: String) -> Dictionary:
 			_add_existing(files, root, SCREENS.path_join(str(entry.get("file", ""))))
 	for letter: String in FightContent.STAGE_LETTERS:
 		_add_existing(files, root, STAGES.path_join(letter).path_join(LEVEL_SCRIPT))
+	_add_existing(files, root, ENBU_SCRIPTS)
 	return files
 
 

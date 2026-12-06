@@ -21,6 +21,7 @@ const SIM_FILES: Array[String] = [
 	"screens/ram/exe.bin",
 	"screens/ram/force.bin",
 	"stages/p/level.bin",
+	"enbu/enbu.json",
 ]
 ## Files the simulation does not read.
 const IGNORED_FILES: Array[String] = [

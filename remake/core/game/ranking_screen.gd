@@ -74,6 +74,14 @@ var backdrop := ByteBlock.new(BACKDROP_SIZE)
 var fade := -1                       ## the fade drawn this frame (FUN_8004E2E8 level), −1 none
 
 
+## Another flow's ranking copied into this one in place (a state copy, StateCopy).
+func copy_state_from(src: RankingScreen) -> void:
+	table.copy_from(src.table)
+	name.copy_from(src.name)
+	backdrop.copy_from(src.backdrop)
+	fade = src.fade
+
+
 # ---- loading (game state 16) ------------------------------------------------------------
 
 func load_step() -> void:

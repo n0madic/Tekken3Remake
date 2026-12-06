@@ -63,6 +63,50 @@ func _init(demonstration: EnbuData.Demo, motion_set: MotionSet, tables: FighterT
 	reel = camera_reel
 
 
+## Another flow's performance of the same demonstration copied into this one in place (a state copy,
+## StateCopy). Each fighter's skeleton is this performance's of the source's model (made anew when
+## the costume differs), its joint frames copied through the memo; the cameras through the memo, so
+## the views the step shares stay shared. The panorama's turn is the fight's (GameFlow sets it); the
+## frame's events are an output.
+func copy_state_from(src: EnbuPerformance, memo: StateCopy) -> void:
+	projection = src.projection
+	phase = src.phase
+	wait = src.wait
+	frame = src.frame
+	cursor = src.cursor
+	for i in fighters.size():
+		_copy_fighter(fighters[i], src.fighters[i], memo)
+	fade_on = src.fade_on
+	fade_level = src.fade_level
+	fade_speed = src.fade_speed
+	fade_drawn = src.fade_drawn
+	camera = memo.camera_view(src.camera)
+	camera_drawn = memo.camera_view(src.camera_drawn)
+	drawn = src.drawn
+	finished = src.finished
+	round_state = src.round_state
+	setup_view = memo.camera_view(src.setup_view)
+	reel.copy_state_from(src.reel)
+
+
+func _copy_fighter(dst: ScriptedFighter, src: ScriptedFighter, memo: StateCopy) -> void:
+	dst.fighter.copy_state_from(src.fighter, memo)
+	dst.state = src.state
+	dst.costume = src.costume
+	dst.slot = src.slot
+	dst.end_frame = src.end_frame
+	dst.frame = src.frame
+	dst.drawn = src.drawn
+	dst.stick_shown = src.stick_shown
+	if src.skeleton == null:
+		dst.skeleton = null
+	else:
+		if dst.skeleton == null or dst.model_costume != src.model_costume:
+			dst.skeleton = FighterSkeleton.new(pose_tables, models[src.model_costume] as CharacterModel, fighter_tables)
+		dst.skeleton.copy_state_from(src.skeleton, memo)
+	dst.model_costume = src.model_costume
+
+
 ## One frame; true on the frame that ran the end event. `music_ready`: FUN_8006BCC8's answer
 ## this frame (the music wait only counts down once the music is ready).
 func step(music_ready := true) -> bool:

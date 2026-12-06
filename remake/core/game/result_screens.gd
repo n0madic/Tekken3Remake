@@ -83,6 +83,14 @@ var seq_state := 0                   ## 0x800A37A8: the victory voice's sequence
 var seq_delay := 0                   ## 0x800A37A9
 
 
+## Another flow's result screens copied into this one in place (a state copy, StateCopy).
+func copy_state_from(src: ResultScreens) -> void:
+	state.copy_from(src.state)
+	banner.copy_from(src.banner)
+	seq_state = src.seq_state
+	seq_delay = src.seq_delay
+
+
 func brightness() -> int:
 	return state.s32(BRIGHT)
 

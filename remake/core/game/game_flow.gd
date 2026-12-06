@@ -85,6 +85,7 @@ var match_flow: MatchFlow
 ## EnbuPerformance (or null to count `performance_frames` frames instead, for tests).
 var performance_factory: Callable
 var performance: EnbuPerformance
+var performance_demo := -1               ## the demonstration `performance` plays
 var performance_frames := 3549
 var _performance_count := 0
 var title_kind := PICTURE_FADE           ## 0x800EB290
@@ -146,14 +147,14 @@ func _init(fight_content: FightContent, flow_data: FlowData, fight_rules: RuleSe
 
 
 ## The whole state of `other`, a flow built from equal content, flow data and rules, copied into
-## this one (rollback netplay: the live flow takes the confirmed flow's state, then steps again).
-## Covers what VS MODE reaches (StateCopy has the rules); the screens of the other modes are left
-## as they are. Configuration (movies, callables, the save and card hooks) is this flow's own, as
-## are the outputs every step clears first (pictures, fades, texts, movie, save and quit requests).
+## this one (rollback netplay: the live flow takes the confirmed flow's state, then steps again;
+## StateCopy has the rules). Configuration (movies, callables, the save and card hooks) is this
+## flow's own, as are the outputs every step clears first (pictures, fades, texts, movie, save and
+## quit requests). The attract demonstration's performance is this flow's own factory's, made anew
+## when the source plays another demonstration.
 func copy_state_from(other: GameFlow) -> void:
-	# A frame that waits for a movie returns before it clears its outputs, and the attract
-	# demonstration's performance is not copied: neither happens in VS MODE.
-	assert(not other.movie_blocking and other.performance == null, "state copy: outside VS MODE")
+	# A frame that waits for a movie returns before it clears its outputs: a session has no movies.
+	assert(not other.movie_blocking, "state copy: a movie is playing")
 	var memo := StateCopy.new(other.fight, fight)
 	state = other.state
 	sub = other.sub
@@ -178,6 +179,20 @@ func copy_state_from(other: GameFlow) -> void:
 	practice.copy_state_from(other.practice)
 	vs_screen.copy_state_from(other.vs_screen)
 	match_flow.copy_state_from(other.match_flow)
+	ranking.copy_state_from(other.ranking)
+	results.copy_state_from(other.results)
+	ending.copy_state_from(other.ending)
+	theater.copy_state_from(other.theater)
+	options.copy_state_from(other.options)
+	if other.performance == null:
+		performance = null
+	else:
+		if performance == null or performance_demo != other.performance_demo:
+			assert(performance_factory.is_valid(), "state copy: the source plays a performance this flow cannot make")
+			performance = performance_factory.call(other.performance_demo) as EnbuPerformance
+		performance.copy_state_from(other.performance, memo)
+		performance.backdrop = fight.backdrop
+	performance_demo = other.performance_demo
 
 
 ## One frame of the main loop with the pads' physical buttons.
@@ -820,7 +835,8 @@ func _enbu() -> void:
 			_enbu_setup()
 			performance = null
 			if performance_factory.is_valid():
-				performance = performance_factory.call(progress.demo_number) as EnbuPerformance
+				performance_demo = progress.demo_number
+				performance = performance_factory.call(performance_demo) as EnbuPerformance
 			if performance != null:
 				performance.backdrop = fight.backdrop
 				performance.round_state = fight.round_state
