@@ -1038,8 +1038,9 @@ func _show(advance := true) -> void:
 		_replace_fighters()
 	# TODO: in rollback a model swapped in during a fight (Tekken Force's enemies and boss, the Ogre
 	# scene's new costume) reaches the live flow before the confirmed one the models follow, so the
-	# fight view may hide for the frames between (not seen yet; to look at in a session between two
-	# machines).
+	# fight view hides for the frames between: a frame or two at a short round trip (seven swaps in
+	# a Tekken Force session between two machines showed nothing to the eye); the Ogre scene was not
+	# looked at.
 	var fighting := fight_view != null and flow.showing_fight() and flow.sim.loads == _fight_loads \
 		and flow.sim.model_loads == _model_loads
 	if fight_view != null:
