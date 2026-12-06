@@ -477,6 +477,7 @@ func _exit_tree() -> void:
 		Net.offline_progress = flow.progress.save_data()
 	if _rollback != null:
 		Log.info(_rollback.summary())
+		Log.info(_rollback.session.link_summary())
 		Net.keep_costs(_rollback.costs())
 
 

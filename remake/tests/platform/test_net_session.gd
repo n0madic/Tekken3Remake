@@ -198,6 +198,17 @@ static func _slow_link() -> LoopbackTransport.Link:
 	return link
 
 
+## 40 ms one way, steady at the handshake; from 2 s on the packets sent in the first 35 ms of every
+## second are held to its end (Wi-Fi's power save).
+static func _burst_link() -> LoopbackTransport.Link:
+	var link := LoopbackTransport.Link.new()
+	link.latency_ms = 40
+	link.burst_every_ms = 1000
+	link.burst_ms = 35
+	link.burst_from_ms = 2000
+	return link
+
+
 static func _net(link: LoopbackTransport.Link, host_hello := _hello(), client_hello := _hello(),
 		config := _config(), forced_delay := 0) -> TestNet:
 	var net := TestNet.new()
@@ -353,12 +364,13 @@ func test_refused_on_source_code_data_and_version() -> void:
 
 
 func test_delay_from_round_trip() -> void:
-	expect_equal(NetSession.auto_delay(0, 0), 1)
-	expect_equal(NetSession.auto_delay(80, 0), 4, "40 ms one way: 3 frames, plus one")
-	expect_equal(NetSession.auto_delay(80, 20), 5)
+	expect_equal(NetSession.auto_delay(0, 0), 2, "a frame of jitter at least, plus one")
+	expect_equal(NetSession.auto_delay(80, 0), 5, "40 ms one way and a frame of jitter: 4 frames, plus one")
+	expect_equal(NetSession.auto_delay(80, 10), 5, "less jitter than a frame counts as a frame")
+	expect_equal(NetSession.auto_delay(80, 30), 6)
 	expect_equal(NetSession.auto_delay(1000, 0), NetProtocol.MAX_DELAY, "at most 8")
 	# [one-way latency ms, jitter ms, expected delay (0 = the formula over the measurement)]
-	for c: Array in [[40, 0, 4], [5, 0, 2], [200, 0, 8], [20, 30, 0]]:
+	for c: Array in [[40, 0, 5], [5, 0, 3], [200, 0, 8], [20, 30, 0]]:
 		var link := LoopbackTransport.Link.new(5)
 		link.latency_ms = c[0] as int
 		link.jitter_ms = c[1] as int
@@ -374,6 +386,67 @@ func test_delay_from_round_trip() -> void:
 	var forced := _running(LoopbackTransport.Link.new(), 3)
 	expect_equal(forced.host.session.delay, 3, "a forced delay")
 	expect_equal(forced.client.session.delay, 3, "a forced delay reaches the client")
+
+
+## The measured delay leaves two frames or more over half the round trip, and a frame over its
+## jitter, wherever it is below its ceiling. Before the jitter's floor a handshake whose pings all
+## fell on one tick (83 ms ± 2 over Wi-Fi) left a frame and a half, and Wi-Fi's bursts took it.
+func test_delay_margin() -> void:
+	var thin: Array[String] = []
+	for rtt: int in range(0, 241):
+		for jitter: int in range(0, 41):
+			var d := NetSession.auto_delay(rtt, jitter)
+			var margin := d * NetSession.FRAME_MS - rtt * 0.5
+			if d < NetProtocol.MAX_DELAY and (margin < 2.0 * NetSession.FRAME_MS - 0.001
+					or margin < jitter + NetSession.FRAME_MS - 0.001):
+				thin.append("%d ms ± %d: delay %d" % [rtt, jitter, d])
+	expect(thin.is_empty(), "thin margins: %s" % ", ".join(thin.slice(0, 5)))
+	expect_equal(NetSession.auto_delay(83, 2), 5, "the Wi-Fi handshake that stalled often (4 without the floor)")
+	expect_equal(NetSession.auto_delay(100, 0), 5, "a round trip of six ticks exactly (4 without the floor)")
+	expect_equal(NetSession.auto_delay(101, 0), 6, "a millisecond more: the next frame, a margin of three")
+
+
+## A steady link whose packets Wi-Fi holds now and then (35 ms every second, from after the
+## handshake, whose pings see a steady round trip): at the measured delay the session hardly stalls
+## on them; a frame less, the margin the handshake's spread left before the floor, stalls on most.
+func test_bursts_the_handshake_misses() -> void:
+	var measured := _running(_burst_link())
+	var host := measured.host.session
+	expect(host.jitter_ms < NetSession.JITTER_FLOOR_MS, "the handshake saw a steady link (± %d)" % host.jitter_ms)
+	expect(host.margin_ms() >= 2.0 * NetSession.FRAME_MS - 0.001, "a margin of two frames (%.1f ms)" % host.margin_ms())
+	measured.run(1200)
+	var thin := _running(_burst_link(), host.delay - 1)
+	thin.run(1200)
+	expect(measured.link.bursts > 0 and thin.link.bursts > 0, "packets were held")
+	var at_measured := measured.host.stalls + measured.client.stalls
+	var at_less := thin.host.stalls + thin.client.stalls
+	# 18 bursts: 2 stalled ticks at the measured delay, 40 at a frame less.
+	expect(at_measured <= 4, "delay %d: %d stalled ticks" % [host.delay, at_measured])
+	expect(at_less > 20, "delay %d: %d stalled ticks" % [host.delay - 1, at_less])
+	_expect_lockstep(measured)
+	_expect_lockstep(thin)
+
+
+## The round trips of the running session are counted for its closing statistics, next to the
+## handshake's and the margin (with rollback's reduction).
+func test_link_statistics() -> void:
+	var net := _running(_slow_link())
+	net.run(300)
+	for side: TestSide in net.sides():
+		var s := side.session
+		expect(s.running_rtts.count > 200, "round trips in the session: %d" % s.running_rtts.count)
+		expect(absf(s.running_rtts.fraction_ms(0.5) - s.start_rtt_ms) <= NetSession.FRAME_MS,
+			"the session's median %.0f ms against the handshake's %d" % [s.running_rtts.fraction_ms(0.5), s.start_rtt_ms])
+		expect(s.link_summary().begins_with("netplay: link: round trip %d ms ± %d at the start, in session p50 " % [
+			s.start_rtt_ms, s.jitter_ms]), s.link_summary())
+	var host := net.host.session
+	expect(is_equal_approx(host.margin_ms(), host.delay * NetSession.FRAME_MS - host.start_rtt_ms * 0.5),
+		"lockstep's margin: the delay's (%.1f ms)" % host.margin_ms())
+	var uneven := _rollback(_slow_link(), 4, 0)
+	var s := uneven.host.session
+	expect_equal(s.delay, NetSession.auto_delay(s.rtt_ms, s.jitter_ms) - 2, "two frames less")
+	expect(is_equal_approx(s.margin_ms(), (s.delay + 2) * NetSession.FRAME_MS - s.start_rtt_ms * 0.5),
+		"rollback's margin: the measured delay's (%.1f ms)" % s.margin_ms())
 
 
 func test_lockstep_over_a_bad_network() -> void:
@@ -720,16 +793,17 @@ func test_uneven_prediction() -> void:
 
 
 ## A manual delay keeps the lead (the client cannot tell a manual delay from a measured one): with
-## the whole measured delay the side that predicts nothing would not wait in lockstep, yet it still
-## runs about 2 frames behind, so it shows the other side's presses that much later than lockstep
-## would, and the side ahead predicts the frames of its lead and corrects them.
+## a delay that covers the round trip the side that predicts nothing would not wait in lockstep,
+## yet it still runs about 2 frames behind, so it shows the other side's presses that much later
+## than lockstep would, and the side ahead predicts the frames of its lead and corrects them.
 func test_uneven_prediction_with_a_manual_delay() -> void:
 	var probe := _rollback(_slow_link(), 4, 0)
-	var measured := NetSession.auto_delay(probe.host.session.rtt_ms, probe.host.session.jitter_ms)
-	var net := _rollback(_slow_link(), 4, 0, measured)
+	# The steady link's round trip covered, without the margin for jitter the measured delay adds.
+	var covering := ceili(probe.host.session.rtt_ms * 0.5 / NetSession.FRAME_MS) + 1
+	var net := _rollback(_slow_link(), 4, 0, covering)
 	var host := net.host.session
 	var client := net.client.session
-	expect_equal([host.delay, host.lead, client.lead], [measured, 2.0, -2.0], "the measured delay, and the lead all the same")
+	expect_equal([host.delay, host.lead, client.lead], [covering, 2.0, -2.0], "the manual delay, and the lead all the same")
 	net.run(600)
 	var stalls := net.client.stalls
 	var ahead := 0

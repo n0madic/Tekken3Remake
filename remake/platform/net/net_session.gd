@@ -37,6 +37,11 @@ enum EndReason { NONE, NORMAL, QUIT, LOST, DESYNC, INCOMPATIBLE, PROTOCOL, FAILE
 const FRAME_MS := 1000.0 / 60.0
 const PING_SAMPLES := 5                    ## round trips measured before the host picks the delay
 const PING_INTERVAL_MS := 15               ## pings while there is no input stream yet
+## The jitter the measured delay covers at least: a frame, so each side keeps two frames or more
+## over half the round trip. The handshake's spread mostly measures the 60 Hz ticks (a ping is seen
+## at the other side's next tick, its echo at this side's), not Wi-Fi's bursts, which come seldom
+## and are missed by its pings but met in the session (remake-plan.md#netplay).
+const JITTER_FLOOR_MS := FRAME_MS
 const KEEPALIVE_MS := 50                   ## an INPUT from `poll` when `advance` has sent none
 const WAIT_MESSAGE_MS := 500               ## a stall this long shows "Waiting for opponent…"
 const LOST_MS := 5000                      ## no valid packet this long ends the session
@@ -62,6 +67,9 @@ var forced_delay := 0
 var delay := 0                             ## frames, from STARTING on
 var rtt_ms := 0                            ## averaged round trip, rounded
 var jitter_ms := 0                         ## half the spread of the handshake's round trips
+var start_rtt_ms := 0                      ## the handshake's round trip (`rtt_ms` follows the session's)
+## The round trips measured while RUNNING, in 1 ms buckets up to a second (`link_summary`).
+var running_rtts := TimeHistogram.new(1000, 1000)
 var hello: NetProtocol.Hello               ## this side's
 var peer_hello: NetProtocol.Hello          ## the other side's, once received and compatible
 ## The host's wishes (seed, english preference, rules, progress); unused on the client.
@@ -133,9 +141,10 @@ func _init(transport: NetTransport, host: bool, this_hello: NetProtocol.Hello,
 	config = host_config if host_config != null or not host else NetProtocol.Start.new()
 
 
-## The delay for a measured round trip: the frames a packet takes one way at worst, plus one.
+## The delay for a measured round trip: the frames a packet takes one way at worst (half the round
+## trip and its jitter, at least JITTER_FLOOR_MS), plus one.
 static func auto_delay(rtt: int, jitter: int) -> int:
-	return clampi(ceili((rtt * 0.5 + jitter) / FRAME_MS) + 1, 1, NetProtocol.MAX_DELAY)
+	return clampi(ceili((rtt * 0.5 + maxf(jitter, JITTER_FLOOR_MS)) / FRAME_MS) + 1, 1, NetProtocol.MAX_DELAY)
 
 
 ## The frames rollback lowers the measured delay by when the two sides predict `a` and `b` frames:
@@ -371,6 +380,24 @@ func should_skip_tick() -> bool:
 		return false
 	skipped_ticks += 1
 	return true
+
+
+## The margin each side keeps, in milliseconds, over half the handshake's round trip: the delay
+## with what rollback lowered it by (`delay_reduction`: each side waits for the other's words as
+## lockstep would at that delay, its window covering the rest).
+func margin_ms() -> float:
+	var reduction := delay_reduction(hello.prediction, peer_hello.prediction) if rollback else 0
+	return (delay + reduction) * FRAME_MS - start_rtt_ms * 0.5
+
+
+## The connection's statistics for the log at the session's end: the handshake's round trip, the
+## session's (median, 95th and 99th percentiles, longest), and the margin: a round trip longer than
+## the handshake's by more than the margin, all of it one way's, stalls the side it reaches.
+func link_summary() -> String:
+	var h := running_rtts
+	return "netplay: link: round trip %d ms ± %d at the start, in session p50 %d ms p95 %d ms p99 %d ms max %d ms (%d samples); delay %d, a margin of %d ms" % [
+		start_rtt_ms, jitter_ms, roundi(h.fraction_ms(0.5)), roundi(h.fraction_ms(0.95)), roundi(h.fraction_ms(0.99)),
+		roundi(h.fraction_ms(1.0)), h.count, delay, roundi(margin_ms())]
 
 
 ## How long the session has been waiting for the other side: the current stall, or the wait for
@@ -647,6 +674,7 @@ func _on_ping(m: NetProtocol.InputFrames) -> void:
 	if state == State.RUNNING:
 		_rtt += (rtt - _rtt) / 8.0
 		rtt_ms = roundi(_rtt)
+		running_rtts.add(rtt * 1000)
 	elif _rtt_samples.size() < PING_SAMPLES * 4:
 		_rtt_samples.append(rtt)
 
@@ -684,6 +712,7 @@ func _measure_rtt() -> void:
 		high = maxi(high, rtt)
 	_rtt = float(total) / _rtt_samples.size()
 	rtt_ms = roundi(_rtt)
+	start_rtt_ms = rtt_ms
 	jitter_ms = (high - low + 1) / 2
 
 

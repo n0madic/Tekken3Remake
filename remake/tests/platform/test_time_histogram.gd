@@ -23,3 +23,13 @@ func test_longer_than_the_buckets() -> void:
 		"the last bucket")
 	expect(is_equal_approx(h.mean_ms(), TimeHistogram.BUCKETS * TimeHistogram.BUCKET_USEC * 3 / 1000.0),
 		"the mean still exact")
+
+
+func test_wider_buckets() -> void:
+	var h := TimeHistogram.new(1000, 100)  # 1 ms buckets up to 100 ms: round trips
+	for ms: int in [80, 83, 83, 99, 250]:
+		h.add(ms * 1000 + 600)
+	expect(is_equal_approx(h.fraction_ms(0.5), 83.0), "the median, to its millisecond (%f)" % h.fraction_ms(0.5))
+	expect(is_equal_approx(h.fraction_ms(0.8), 99.0), "the 80th percentile (%f)" % h.fraction_ms(0.8))
+	expect(is_equal_approx(h.fraction_ms(1.0), 99.0), "the longest, in the last bucket (%f)" % h.fraction_ms(1.0))
+	expect(is_equal_approx(h.mean_ms(), 119.6), "the mean exact (%f)" % h.mean_ms())

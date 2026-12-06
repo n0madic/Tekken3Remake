@@ -2,8 +2,11 @@
 # Netplay end to end on one machine: two headless games, one hosting on localhost and one joining
 # it, play VS MODE from the same pad script (each its own player's column) for FRAMES session
 # frames, then their session logs (NetLog) are compared: one configuration, the same pads of both
-# players on every frame, the same state digest at every checkpoint. Last the host's log is played
-# again offline (`--net-replay`), which must reproduce every checkpoint.
+# players on every frame, the same state digest at every checkpoint. The host's delay must be the
+# one its handshake's round trip asks for (NetSession.auto_delay, less rollback's reduction), and
+# each side's connection statistics are shown (round trips in the session against the handshake's,
+# and the margin). Last the host's log is played again offline (`--net-replay`), which must
+# reproduce every checkpoint.
 #
 #   tools/remake/net_smoke.sh
 #
@@ -88,11 +91,20 @@ if [ "$status" != 0 ]; then
 fi
 
 python3 - "$OUT/host.bin" "$OUT/client.bin" "$FRAMES" "$MODE" "$OUT/host.out" "$OUT/client.out" <<'EOF'
+import math
 import re
 import struct
 import sys
 
 LOG_VERSION = 3
+FRAME_MS = 1000.0 / 60.0
+MAX_DELAY = 8
+ROLLBACK_COVER = 4
+
+
+def auto_delay(rtt, jitter):
+	"""NetSession.auto_delay: half the round trip and its jitter (a frame at least), plus one."""
+	return max(1, min(MAX_DELAY, math.ceil((rtt * 0.5 + max(jitter, FRAME_MS)) / FRAME_MS) + 1))
 
 END_REASONS = ["NONE", "NORMAL", "QUIT", "LOST", "DESYNC", "INCOMPATIBLE", "PROTOCOL", "FAILED"]
 
@@ -169,6 +181,24 @@ for name, path in [("host", sys.argv[5]), ("client", sys.argv[6])]:
 	rollbacks[name] = (found[1], int(found[3]))
 	if int(found[5]) != 0:
 		problems.append("the %s's live flow drifted" % name)
+	link = re.search(r"netplay: link: (.*)", open(path).read())
+	if link:
+		print("net_smoke: %s: %s" % (name, link[1]))
+	else:
+		problems.append("the %s logged no connection statistics" % name)
+# The host's delay from its handshake (NetSession._send_start's line).
+start = re.search(r"netplay: start, round trip (\d+) ms ± (\d+), delay (\d+), (?:rollback \(prediction (\d+) and (\d+)|lockstep)",
+	open(sys.argv[5]).read())
+if not start:
+	problems.append("the host logged no start")
+else:
+	reduction = 0
+	if start[4] is not None:
+		reduction = (min(int(start[4]), ROLLBACK_COVER) + min(int(start[5]), ROLLBACK_COVER)) // 2
+	expected = max(auto_delay(int(start[1]), int(start[2])) - reduction, 1)
+	if int(start[3]) != expected:
+		problems.append("the host's delay %s is not %d (round trip %s ms ± %s, %d less for rollback)" % (start[3],
+			expected, start[1], start[2], reduction))
 if mode == "rollback" and len(rollbacks) == 2 and sum(n for _, n in rollbacks.values()) == 0:
 	problems.append("no rollback on either side (LAG too small?)")
 if mode == "uneven" and len(rollbacks) == 2:

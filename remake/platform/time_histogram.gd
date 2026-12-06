@@ -1,23 +1,25 @@
 class_name TimeHistogram
 extends RefCounted
-## Times in microseconds counted in BUCKET_USEC buckets (the last one takes everything longer),
-## with their exact count and sum: the mean and the percentiles of a whole session's steps in a
-## fixed memory (a two-hour session in rollback steps a million frames and more).
+## Times in microseconds counted in buckets of `bucket_usec` (the last one takes everything longer),
+## with their exact count and sum: the mean and the percentiles of a whole session's steps or round
+## trips in a fixed memory (a two-hour session in rollback steps a million frames and more).
 
-const BUCKET_USEC := 10
+const BUCKET_USEC := 10                    ## the default: a frame's steps and copies
 const BUCKETS := 10000                     ## up to 100 ms
 
 var count := 0
 var total_usec := 0
+var bucket_usec := BUCKET_USEC
 var _buckets := PackedInt32Array()
 
 
-func _init() -> void:
-	_buckets.resize(BUCKETS)
+func _init(width_usec := BUCKET_USEC, buckets := BUCKETS) -> void:
+	bucket_usec = width_usec
+	_buckets.resize(buckets)
 
 
 func add(usec: int) -> void:
-	_buckets[clampi(usec / BUCKET_USEC, 0, BUCKETS - 1)] += 1
+	_buckets[clampi(usec / bucket_usec, 0, _buckets.size() - 1)] += 1
 	count += 1
 	total_usec += usec
 
@@ -34,8 +36,8 @@ func fraction_ms(fraction: float) -> float:
 		return 0.0
 	var rank := clampi(ceili(fraction * count), 1, count)
 	var seen := 0
-	for i in BUCKETS:
+	for i in _buckets.size():
 		seen += _buckets[i]
 		if seen >= rank:
-			return i * BUCKET_USEC / 1000.0
-	return (BUCKETS - 1) * BUCKET_USEC / 1000.0
+			return i * bucket_usec / 1000.0
+	return (_buckets.size() - 1) * bucket_usec / 1000.0

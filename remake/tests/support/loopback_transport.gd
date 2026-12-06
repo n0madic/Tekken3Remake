@@ -16,6 +16,12 @@ class Link:
 	var duplicate := 0.0
 	var reorder := 0.0
 	var reorder_ms := 40                   ## the extra delay of a packet held back
+	## > 0: from `burst_from_ms` on, the packets sent in the first `burst_ms` of every
+	## `burst_every_ms` are held until its end, as Wi-Fi's power save holds a station's packets.
+	var burst_every_ms := 0
+	var burst_ms := 0
+	var burst_from_ms := 0
+	var bursts := 0                        ## packets held so
 	var connect_ms := 0                    ## when the ends connect
 	var refuse := ""                       ## non-empty: the connection fails with this text
 	var rng := RandomNumberGenerator.new()
@@ -34,6 +40,11 @@ class Link:
 	func _post(to: int, bytes: PackedByteArray, reliable: bool) -> void:
 		sent += 1
 		var at := now_ms + latency_ms + rng.randi_range(0, jitter_ms)
+		if burst_every_ms > 0 and now_ms >= burst_from_ms:
+			var phase := (now_ms - burst_from_ms) % burst_every_ms
+			if phase < burst_ms:
+				at += burst_ms - phase
+				bursts += 1
 		if reliable:
 			at = maxi(at, _reliable_at[to])
 			_reliable_at[to] = at
