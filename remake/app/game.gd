@@ -386,12 +386,14 @@ func _net_replay_start() -> NetProtocol.Start:
 
 ## After a session: this side's own progress again (as the offline game left it, unsaved changes
 ## included; else the memory card's), at the main menu (through the transition screen, as a memory
-## card switch goes), with the reason the session ended.
+## card switch goes), with the reason the session ended. The card is read either way: its save
+## decides what leaving OPTIONS and `--unlock` write (ProgressCard).
 func _return_from_session() -> void:
 	var kept := Net.take_offline_progress()
 	if kept.is_empty():
 		card.load_into(flow.progress)
 	else:
+		card.read()
 		flow.progress.load_save_data(kept)
 	flow.menu.enter_with_progress()
 	_show_message(Net.end_message(), END_MESSAGE_MS)
@@ -1189,13 +1191,18 @@ func _rumble() -> void:
 
 
 ## The views whose stage follows the Stage backdrops setting, as it changes (a fight's view is
-## built for each fight): the attract demonstration's stage is built again, the ranking's backdrop
-## when next shown.
+## built for each fight): the attract demonstration's stage is built again, with the models of the
+## demonstration the flow holds (a session's settings stay open as the game goes on into one, and a
+## rollback copy keeps a performance of the same demonstration without making it anew), the
+## ranking's backdrop when next shown.
 func _rebuild_stages() -> void:
 	enbu_view.queue_free()
 	enbu_view = EnbuView.new()
 	add_child(enbu_view)
 	enbu_view.setup(content.stage(ENBU_STAGE), effect_data)
+	if flow.performance != null:
+		var assets := _enbu_assets()
+		enbu_view.load_demo(assets.demo(flow.performance_demo), assets.models(flow.performance_demo))
 	if backdrop != null:
 		backdrop.queue_free()
 		backdrop = null

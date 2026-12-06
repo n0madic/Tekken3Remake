@@ -523,6 +523,38 @@ func test_lost_when_the_peer_stops() -> void:
 	expect_equal(net.client.session.state, NetSession.State.ENDED, "the frozen side learns it on waking")
 
 
+## Before the session runs a silent side is given up sooner (SETUP_LOST_MS, not LOST_MS): a host
+## whose peer vanished in the handshake hosts again as soon as before, and a side whose peer
+## vanished while the start is under way waits no longer for its READY.
+func test_lost_before_the_session_runs() -> void:
+	var link := LoopbackTransport.Link.new()
+	var ends := LoopbackTransport.pair(link)
+	var session := NetSession.new(ends[0], true, _hello(), _config())
+	session.begin(0)
+	session.poll(0)
+	expect_equal(session.state, NetSession.State.HANDSHAKE, "connected, the other side's HELLO missing")
+	var now := 0
+	while now < NetSession.SETUP_LOST_MS - 100:
+		now += 17
+		link.now_ms = now
+		session.poll(now)
+	expect_equal(session.state, NetSession.State.HANDSHAKE, "still waiting just before SETUP_LOST_MS")
+	link.now_ms = NetSession.SETUP_LOST_MS + 1
+	session.poll(NetSession.SETUP_LOST_MS + 1)
+	expect_equal(session.end_reason, NetSession.EndReason.LOST, "the handshake is lost after SETUP_LOST_MS")
+	expect_equal(session.end_detail, "no packets for %d s" % (NetSession.SETUP_LOST_MS / 1000), "and says so")
+
+	var slow := LoopbackTransport.Link.new()
+	slow.latency_ms = 50                   # the client goes before START reaches it: no READY
+	var net := _net(slow)
+	expect(net.run_until(func() -> bool: return net.host.session.state == NetSession.State.STARTING), "the host starts")
+	net.client.active = false
+	net.run(NetSession.SETUP_LOST_MS * 60 / 1000 - 10)
+	expect_equal(net.host.session.state, NetSession.State.STARTING, "waiting for the READY before SETUP_LOST_MS")
+	net.run(20)
+	expect_equal(net.host.session.end_reason, NetSession.EndReason.LOST, "the start is lost after SETUP_LOST_MS")
+
+
 ## A phone roaming between a Wi-Fi mesh's access points was cut off both ways for more than 5 s
 ## (2026-12-06): such an outage stalls both sides, then the session runs on.
 func test_a_roam_outage() -> void:

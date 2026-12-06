@@ -44,9 +44,12 @@ const PING_INTERVAL_MS := 15               ## pings while there is no input stre
 const JITTER_FLOOR_MS := FRAME_MS
 const KEEPALIVE_MS := 50                   ## an INPUT from `poll` when `advance` has sent none
 const WAIT_MESSAGE_MS := 500               ## a stall this long shows "Waiting for opponent…"
-## No valid packet this long ends the session: a phone roaming between a Wi-Fi mesh's access points
-## was cut off both ways for more than 5 s, the limit before (remake-plan.md#netplay).
+## No valid packet this long ends a running session: a phone roaming between a Wi-Fi mesh's access
+## points was cut off both ways for more than 5 s, the limit before (remake-plan.md#netplay).
 const LOST_MS := 15000
+## No valid packet this long ends a session before it runs (the handshake, the start): a side gone
+## then holds the other no longer than before, and a host waits for the next player sooner.
+const SETUP_LOST_MS := 5000
 ## The times of the latest packets received and inputs sent kept for `traffic_summary` (34 s of 60
 ## a second, more than LOST_MS).
 const TRAFFIC_SLOTS := 2048
@@ -218,8 +221,9 @@ func poll(now_ms: int) -> void:
 	if _transport.state != NetTransport.State.CONNECTED:
 		_finish(EndReason.LOST, _transport.error_text if _transport.error_text else "connection closed")
 		return
-	if _now - _last_receive_ms > LOST_MS:
-		end(EndReason.LOST, "no packets for %d s" % (LOST_MS / 1000))
+	var lost_ms := LOST_MS if state == State.RUNNING else SETUP_LOST_MS
+	if _now - _last_receive_ms > lost_ms:
+		end(EndReason.LOST, "no packets for %d s" % (lost_ms / 1000))
 		return
 	match state:
 		State.HANDSHAKE:

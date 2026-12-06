@@ -65,7 +65,11 @@ func test_digest_sees_the_modes() -> void:
 		while not flow.showing_fight() and frames < 20000:
 			flow.step(PackedInt32Array([rng.randi() & 0x0FFF | (0x6000 if rng.randf() < 0.5 else 0), 0]))
 			frames += 1
-		var block := flow.fight.ball.b if mode == GameMode.BALL else flow.fight.force.v if flow.fight.force != null else null
+		var block: ByteBlock = null
+		if mode == GameMode.BALL and flow.fight.ball != null:
+			block = flow.fight.ball.b
+		elif mode == GameMode.FORCE and flow.fight.force != null:
+			block = flow.fight.force.v
 		if not expect(block != null, "mode %d reached its fight" % mode):
 			continue
 		var base := StateDigest.of(flow)

@@ -10,8 +10,9 @@ extends TestSuite
 ## the shown one at most the window ahead, past the transition screen too. The host writes the
 ## session's progress when the game saves; a client has no card. The settings open in the session's
 ## main menu without holding the game up, and disconnect. A session's log replays in the scene to
-## its EXIT. After a session the offline game opens at the main menu with the reason and the
-## progress it left with. The host's scenes here are fresh (`--fresh`), or write a file of the
+## its EXIT. Stage backdrops changed while an attract demonstration plays build its view again with
+## its models. After a session the offline game opens at the main menu with the reason and the
+## progress it left with, its card read. The scenes here are fresh (`--fresh`), or use a file of the
 ## test's own.
 
 const SEED := 4321
@@ -21,6 +22,7 @@ const PLAY_TICKS := 40
 const MENU_TICKS := 600                 ## through the transition screen to the main menu, and a choice there
 const STALL_TICKS := 60                 ## past NetSession.WAIT_MESSAGE_MS
 const KEPT_UNLOCKED := 0x2A5A            ## an unlock mask no card starts with
+const DEMO := 0                         ## an attract demonstration
 const SAVE_PATH := "user://test_net_game_progress_%d.json"   ## the host's card in the save test (per process)
 const LOG_PATH := "user://test_net_game_session_%d.bin"      ## Net's session log in the settings test
 
@@ -235,6 +237,54 @@ func test_settings_in_a_session() -> void:
 	_close(game)
 
 
+## Stage backdrops changed while the attract demonstration plays (a session's settings stay open as
+## the game goes on into one): the demonstration's view is built again with its models.
+func test_backdrops_change_during_a_demonstration() -> void:
+	var reference := imported_flow(SEED)
+	if reference == null:
+		return
+	_connect(reference.progress.save_data())
+	expect(_run_until(_both_starting), "both sides start")
+	var game := _game(_host)
+	var flow := game.get("flow") as GameFlow
+	flow.performance = game.call("_new_performance", DEMO) as EnbuPerformance
+	flow.performance_demo = DEMO
+	game.call("_rebuild_stages")
+	var view := game.get("enbu_view") as EnbuView
+	expect(not view.models.is_empty(), "the new view has the demonstration's models")
+	_close(game)
+
+
+## After a session the card is read even when the offline progress comes back: leaving OPTIONS saves
+## as the card's AUTO SAVE says (ProgressCard.saves_options), not as an empty card would.
+func test_return_reads_the_card() -> void:
+	if not require(AssetCatalog.ROOT.path_join("tables/flow.json")):
+		return
+	var tree := Engine.get_main_loop() as SceneTree
+	var accept_quit := tree.auto_accept_quit
+	var game := (load("res://app/game.gd") as GDScript).new() as Node
+	game.set("fresh", true)
+	tree.root.add_child(game)
+	var flow := game.get("flow") as GameFlow
+	var card := game.get("card") as ProgressCard
+	var path := SAVE_PATH % OS.get_process_id()
+	card.store.progress_path = path
+	card.reads = true                      # the test's own file stands for the card
+	var saved := flow.progress.save_data()
+	saved[GameProgress.AUTO_SAVE] = 1
+	expect_equal(card.store.save_progress(saved), SaveStore.CARD_DONE, "the card holds a save with AUTO SAVE on")
+	var kept := GameProgress.new()
+	kept.load_save_data(saved)
+	kept.auto_save = 0
+	Net.offline_progress = kept.save_data()
+	game.call("_return_from_session")
+	expect_equal(flow.progress.auto_save, 0, "the offline progress comes back")
+	expect(card.saves_options(flow.progress), "leaving OPTIONS saves, as the card's AUTO SAVE was on")
+	_remove_save(path)
+	game.free()
+	tree.auto_accept_quit = accept_quit
+
+
 ## A client's game has no memory card, whatever its options.
 func test_client_has_no_card() -> void:
 	var reference := imported_flow(SEED)
@@ -262,6 +312,7 @@ func test_return_from_session() -> void:
 	kept.unlocked = KEPT_UNLOCKED
 	Net.offline_progress = kept.save_data()
 	var game := (load("res://app/game.gd") as GDScript).new() as Node
+	game.set("fresh", true)                 # the return reads the card: not the owner's
 	tree.root.add_child(game)
 	var flow := game.get("flow") as GameFlow
 	var message := game.get("message") as Label
@@ -340,18 +391,20 @@ func _expect_log_replays(log: NetLog) -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	_accept_quit = tree.auto_accept_quit
 	log.code_digest = SimCodeDigest.of()    # the test's HELLO carries none: this build played it
-	var game := (load("res://app/game.gd") as GDScript).new() as Node
+	var script := load("res://app/game.gd") as GDScript
+	var results := script.get_script_constant_map()["NetReplay"] as Dictionary   # game.gd's NetReplay
+	var game := script.new() as Node
 	game.set("fresh", true)
 	game.set("_net_replay", log)
 	tree.root.add_child(game)
 	game.set_physics_process(false)
-	var result := 0
+	var result := results["PLAYING"] as int
 	for i in log.frames() + 1:
 		result = game.call("_net_replay_frame") as int
-		if result != 0:
+		if result != results["PLAYING"]:
 			break
 	var flow := game.get("flow") as GameFlow
-	expect_equal(result, 1, "the log replays with every checkpoint matched (1 = MATCHED)")
+	expect_equal(result, results["MATCHED"], "the log replays with every checkpoint matched")
 	expect_equal(game.get("steps"), log.frames(), "to its last frame")
 	expect(flow.quit_requested, "where EXIT is chosen")
 	_close(game)
