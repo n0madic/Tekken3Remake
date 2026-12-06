@@ -45,6 +45,9 @@ const JITTER_FLOOR_MS := FRAME_MS
 const KEEPALIVE_MS := 50                   ## an INPUT from `poll` when `advance` has sent none
 const WAIT_MESSAGE_MS := 500               ## a stall this long shows "Waiting for opponent…"
 const LOST_MS := 5000                      ## no valid packet this long ends the session
+## The times of the latest packets received and inputs sent kept for `traffic_summary` (17 s of 60
+## a second, more than LOST_MS).
+const TRAFFIC_SLOTS := 1024
 const CONNECT_TIMEOUT_MS := 10000          ## a join attempt (the host waits for a peer forever)
 const MALFORMED_LIMIT := 30                ## more malformed packets in a row end the session
 const CHECKPOINT_INTERVAL := 60            ## frames between the owner's `checkpoint` calls
@@ -90,6 +93,7 @@ var lead := 0.0
 var stalls := 0                            ## stalls in the session (each a run of ticks without a frame)
 var stalled_ticks := 0                     ## ticks spent in them
 var skipped_ticks := 0                     ## ticks the pace left out
+var dropped_packets := 0                   ## packets dropped as undecodable or unexpected
 var ready_sent := false                    ## `ready` was called: the owner built the session's flow
 var connected := false                     ## a peer connected and this side's HELLO went out
 
@@ -99,6 +103,10 @@ var _began_ms := 0
 var _last_receive_ms := 0
 var _last_input_ms := -1
 var _malformed_run := 0
+var _first_drop := ""                      ## why the first dropped packet was dropped
+var _last_packet_ms := -1                  ## when the latest packet came, valid or not
+var _received_at := TimeRing.new(TRAFFIC_SLOTS)   ## the packets received, valid or not
+var _sent_at := TimeRing.new(TRAFFIC_SLOTS)       ## the inputs sent
 var _rtt_samples := PackedInt32Array()
 var _rtt := 0.0                            ## averaged round trip
 var _last_echo := 0
@@ -200,6 +208,8 @@ func poll(now_ms: int) -> void:
 					end(EndReason.FAILED, "no answer from the host")
 				return
 	for bytes: PackedByteArray in packets:
+		_last_packet_ms = _now
+		_received_at.add(_now)
 		_receive(bytes)
 		if state == State.ENDED:
 			return
@@ -400,6 +410,34 @@ func link_summary() -> String:
 		roundi(h.fraction_ms(1.0)), h.count, delay, roundi(margin_ms())]
 
 
+## The packets received from the other side (valid or not) in the last `ms` milliseconds.
+func received_within(ms: int) -> int:
+	return _received_at.count_after(_now - ms)
+
+
+## The inputs this side sent in the last `ms` milliseconds.
+func sent_within(ms: int) -> int:
+	return _sent_at.count_after(_now - ms)
+
+
+## The packets both ways for the log at the session's end. Over the last LOST_MS a side that heard
+## nothing while it kept sending, against one that kept hearing it, tells a one-way outage below
+## the game from a game that went quiet; the socket's datagrams tell the network (nothing reached
+## the socket) from the transport (it dropped what came, or never sent what it was given).
+func traffic_summary() -> String:
+	var last := "%d ms ago" % (_now - _last_packet_ms) if _last_packet_ms >= 0 else "never"
+	var text := "netplay: packets: the last from the other side %s; in the last %d s %d received and %d inputs sent" % [
+		last, LOST_MS / 1000, received_within(LOST_MS), sent_within(LOST_MS)]
+	var datagrams := _transport.datagrams_within(LOST_MS)
+	if datagrams.x >= 0:
+		text += ", the socket %d datagrams sent and %d received" % [datagrams.x, datagrams.y]
+	var held := _transport.held_packets()
+	if held > 0:
+		text += ", %d held back for --net-lag" % held
+	return text + "; %d dropped%s, %d the transport could not send" % [dropped_packets,
+		" (the first: %s)" % _first_drop if _first_drop else "", _transport.send_errors]
+
+
 ## How long the session has been waiting for the other side: the current stall, or the wait for
 ## its READY; 0 when not waiting.
 func stalled_ms() -> int:
@@ -463,8 +501,11 @@ func _finish(reason: EndReason, detail: String) -> void:
 	end_reason = reason
 	end_detail = detail
 	state = State.ENDED
+	var traffic := traffic_summary() if connected else ""   # before closing sends what is held
 	_transport.close()
 	Log.info("netplay: session ended: %s%s" % [EndReason.keys()[reason], " (%s)" % detail if detail else ""])
+	if traffic:
+		Log.info(traffic)
 
 
 func _enter_handshake() -> void:
@@ -570,6 +611,9 @@ func _receive(bytes: PackedByteArray) -> void:
 
 func _malformed(what: String) -> void:
 	_malformed_run += 1
+	dropped_packets += 1
+	if _first_drop.is_empty():
+		_first_drop = what
 	Log.debug("netplay: dropped a packet: " + what)
 	if _malformed_run > MALFORMED_LIMIT:
 		end(EndReason.PROTOCOL, "malformed packets")
@@ -743,6 +787,7 @@ func _send_input() -> void:
 	m.checkpoint_digest = _latest_digest
 	_transport.send_unreliable(NetProtocol.encode(m))
 	_last_input_ms = _now
+	_sent_at.add(_now)
 
 
 ## The ping clock: milliseconds since `begin` plus one, as u32 (0 means no ping).

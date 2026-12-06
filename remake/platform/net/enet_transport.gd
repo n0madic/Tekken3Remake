@@ -13,6 +13,8 @@ const PEER_TIMEOUT_MS := 5000
 const PEER_TIMEOUT_LIMIT := 32
 ## How long a closed connection keeps servicing so the last reliable packets (BYE) leave.
 const LINGER_MS := 1000
+## The polls whose datagram counts are kept for `datagrams_within` (17 s of 60 a second).
+const DATAGRAM_SLOTS := 1024
 
 var connection: ENetConnection
 var peer: ENetPacketPeer
@@ -21,6 +23,9 @@ var _linger_until := -1                     ## Time.get_ticks_msec() bound of a 
 var _resolving := IP.RESOLVER_INVALID_ID    ## the resolver queue item of the name `join` looks up
 var _join_name := ""
 var _join_port := 0
+## Per poll, the datagrams the ENet host sent and received since the last one (its statistics).
+var _datagrams_sent := TimeRing.new(DATAGRAM_SLOTS)
+var _datagrams_received := TimeRing.new(DATAGRAM_SLOTS)
 
 
 ## Listens for one peer on `port` (all interfaces). Returns the error and sets `error_text` and
@@ -107,7 +112,16 @@ func poll() -> Array[PackedByteArray]:
 			var packet := from.get_packet()
 			if from == peer and state == State.CONNECTED:
 				packets.append(packet)
+	if connection != null:
+		var now := Time.get_ticks_msec()
+		_datagrams_sent.add(now, int(connection.pop_statistic(ENetConnection.HOST_TOTAL_SENT_PACKETS)))
+		_datagrams_received.add(now, int(connection.pop_statistic(ENetConnection.HOST_TOTAL_RECEIVED_PACKETS)))
 	return packets
+
+
+func datagrams_within(span_ms: int) -> Vector2i:
+	var since := Time.get_ticks_msec() - span_ms
+	return Vector2i(_datagrams_sent.count_after(since), _datagrams_received.count_after(since))
 
 
 func close() -> void:
@@ -147,6 +161,7 @@ func _send(channel: int, bytes: PackedByteArray, flags: int) -> void:
 		return
 	var err := peer.send(channel, bytes, flags)
 	if err != OK:
+		send_errors += 1
 		Log.debug("netplay: send failed (%s)" % error_string(err))
 	connection.flush()
 

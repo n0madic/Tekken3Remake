@@ -57,6 +57,14 @@ func poll() -> Array[PackedByteArray]:
 	return packets
 
 
+func datagrams_within(span_ms: int) -> Vector2i:
+	return inner.datagrams_within(span_ms)
+
+
+func held_packets() -> int:
+	return _held.size()
+
+
 func close() -> void:
 	_send(-1)
 	inner.close()
@@ -80,6 +88,7 @@ func _send(now: int) -> void:
 func _mirror() -> void:
 	state = inner.state
 	error_text = inner.error_text
+	send_errors = inner.send_errors
 
 
 func _now() -> int:

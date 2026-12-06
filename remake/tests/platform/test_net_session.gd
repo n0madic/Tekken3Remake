@@ -522,6 +522,29 @@ func test_lost_when_the_peer_stops() -> void:
 	expect_equal(net.client.session.state, NetSession.State.ENDED, "the frozen side learns it on waking")
 
 
+## A one-way outage, as two Wi-Fi sessions met: the host's packets stop reaching the client while the
+## client's still reach the host. The client loses the session after 5 s, the host learns it from
+## the client's BYE, and each side's closing statistics tell which way the packets stopped.
+func test_packets_at_a_one_way_loss() -> void:
+	var link := LoopbackTransport.Link.new()
+	link.latency_ms = 20
+	var net := _running(link)
+	net.run(120)
+	link.silent_to = 1
+	expect(net.run_until(net.both.bind(NetSession.State.ENDED), NetSession.LOST_MS * 60 / 1000 + 60), "both ended")
+	var client := net.client.session
+	var host := net.host.session
+	expect_equal(client.end_reason, NetSession.EndReason.LOST, "the client lost the session")
+	expect(not client.ended_by_peer and host.ended_by_peer, "the host learnt it from the client")
+	var span := NetSession.LOST_MS
+	expect_equal(client.received_within(span), 0, "the client heard nothing in its last 5 s")
+	expect(client.sent_within(span) > 250, "while it kept sending: %d inputs" % client.sent_within(span))
+	expect(host.received_within(span) > 250, "the host kept hearing the client: %d packets" % host.received_within(span))
+	expect(host.sent_within(span) > 250, "and kept sending: %d inputs" % host.sent_within(span))
+	expect(client.traffic_summary().contains("in the last 5 s 0 received and "), client.traffic_summary())
+	expect(host.traffic_summary().contains("the last from the other side 0 ms ago"), host.traffic_summary())
+
+
 func test_lost_when_the_connection_closes() -> void:
 	var link := LoopbackTransport.Link.new()
 	var net := _running(link)
@@ -604,6 +627,9 @@ func test_malformed_packets() -> void:
 	ends[1].send_unreliable(garbage)
 	session.poll(2)
 	expect_equal(session.end_reason, NetSession.EndReason.PROTOCOL, "31 malformed packets in a row")
+	expect_equal(session.dropped_packets, 2 * NetSession.MALFORMED_LIMIT + 1, "every one counted")
+	expect(session.traffic_summary().contains("%d dropped (the first: undecodable packet)" % session.dropped_packets),
+		session.traffic_summary())
 
 
 ## A held-back or duplicated INPUT carries an older ping: the echo keeps the latest one, or the

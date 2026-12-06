@@ -50,6 +50,9 @@ func test_transport_connects_carries_and_closes() -> void:
 	expect_equal(reliable, [PackedByteArray([1, 0]), PackedByteArray([1, 1]), PackedByteArray([1, 2])], "reliable packets in order")
 	expect(got[0].has(PackedByteArray([2])), "the unreliable packet (no loss on loopback)")
 	expect_equal(got[1], [PackedByteArray([3])], "the other way")
+	for t: EnetTransport in pair:
+		var datagrams := t.datagrams_within(WAIT_MS * 3)
+		expect(datagrams.x > 0 and datagrams.y > 0, "the socket's datagrams counted: %s" % datagrams)
 	client.close()
 	expect_equal(client.state, NetTransport.State.CLOSED, "closed at once")
 	_pump(pair, func(_r: Array[Array]) -> bool: return host.state == NetTransport.State.CLOSED)
