@@ -47,6 +47,7 @@ SETTINGS_ATTRACT_SOUND_HELP,"Music and sounds in the attract: the demonstration,
 SETTINGS_TAB_OPERATOR,Game options,ゲームオプション
 SETTINGS_OPERATOR,The cabinet's game options,筐体のゲームオプション
 SETTINGS_OPERATOR_APPLY,"Takes effect in the attract or at the title, when no game is on.","ゲーム中でないとき（アトラクトまたはタイトル）に有効になります。"
+SETTINGS_SESSION_FIXED,Not changed during a network game.,ネットワーク対戦中は変更できません。
 SETTING_ARCADE_DIFFICULTY,Difficulty,難易度
 SETTINGS_ARCADE_DIFFICULTY_HELP,"How hard the CPU fights, as the cabinet's operator sets it.","CPUの強さです。筐体のオペレーター設定にあたります。"
 SETTING_ARCADE_FIGHTS_ONE,Rounds to win (1P),勝利ラウンド数（1P）
@@ -118,6 +119,7 @@ Run: python3 tools/remake_import/convert.py","変換済みのデータがあり�
 SETTINGS_TAB_NETWORK,Network,ネットワーク
 SETTINGS_NETWORK,Network game,ネットワーク対戦
 SETTING_NET_HOST,Host a game,ゲームを開く
+SETTING_NET_LEAVE,This session,このセッション
 SETTING_NET_PORT,Port,ポート
 SETTING_NET_UPNP,UPnP,UPnP
 SETTING_NET_ADDRESS,Host's address,ホストのアドレス
@@ -125,6 +127,7 @@ SETTING_NET_JOIN,Join the game,ゲームに参加
 SETTING_NET_DELAY,Input delay,入力遅延
 SETTING_NET_ROLLBACK,Rollback,ロールバック
 SETTINGS_NET_HOST_HELP,"Waits for the other player on the UDP port below; give them an address from the status. The whole game is played from your main menu, the other as player 2, with your progress, Gameplay fixes and game texts; your card saves it.",下のUDPポートで相手を待ちます。状況欄のアドレスを相手に伝えてください。あなたの進行状況と設定で、メインメニューからゲーム全体を相手（2P）と遊び、あなたのカードに保存します。
+SETTINGS_NET_LEAVE_HELP,"Ends the network game for both players; each goes on at their own main menu. DISCONNECT in the main menu does the same.",両方のプレイヤーのネットワーク対戦を終了し、それぞれ自分のメインメニューに戻ります。メインメニューのDISCONNECTでも同じです。
 SETTINGS_NET_PORT_HELP,"The UDP port to host on, and to join when the address has none. Empty: 31313.",ホストするUDPポート（アドレスにポートがないときは参加にも使います）。空欄は31313。
 SETTINGS_NET_UPNP_HELP,"Asks the router to forward the port, so that players on the internet can join. Without it, forward the UDP port on the router yourself.",ルーターにポートの転送を依頼し、インターネットの相手が参加できるようにします。オフの場合はルーターでUDPポートを転送してください。
 SETTINGS_NET_ADDRESS_HELP,"The host's name or IP address, optionally with :port.",ホストの名前またはIPアドレス（:ポート を付けられます）。
@@ -135,6 +138,7 @@ SETTINGS_NET_EDIT_HELP,"Type, then Enter. Gamepad: Up/Down change a character, L
 SETTINGS_NET_START,Start,開始
 SETTINGS_NET_CONNECT,Connect,接続
 SETTINGS_NET_CANCEL,Cancel,取消
+SETTINGS_NET_DISCONNECT,Disconnect,切断
 SETTINGS_NET_ADDRESS_HINT,name or IP[:port],名前またはIP[:ポート]
 SETTINGS_VALUE_FRAMES,%d frames,%dフレーム
 NET_STATUS_PREPARING,Checking the game data…,ゲームデータを確認中…
@@ -147,6 +151,7 @@ NET_STATUS_FORWARD,Internet: forward UDP port %d on the router.,インターネ�
 NET_STATUS_JOINING,Connecting to %s…,%sに接続中…
 NET_STATUS_HANDSHAKE,Connected. Comparing the games…,接続しました。ゲームを照合中…
 NET_STATUS_STARTING,Starting the session…,セッションを開始中…
+NET_STATUS_SESSION,"Playing as player %d. Input delay: %d.",プレイヤー%dとして対戦中。入力遅延：%d。
 NET_WAITING,Waiting for the other player…,相手を待っています…
 NET_END_NORMAL,The network game is over.,ネットワーク対戦が終了しました。
 NET_END_QUIT,The other player left the network game.,相手がネットワーク対戦を終了しました。

@@ -7,8 +7,11 @@ extends Control
 ## page; a tab without a setting with choices in this build is not shown) and
 ## Controls (vibration, the touch controls and, where a keyboard can be at hand, the keys of the
 ## two keyboard layouts: a pad picture per player with a field beside each button) and Network
-## (netplay, where the build offers it: host or join a VS MODE session, with the host's port,
-## UPnP, the address to join and the input delay; the status of the attempt under the rows). The
+## (netplay, where the build offers it: host or join a session, with the host's port, UPnP, the
+## address to join, the input delay and rollback; the status of the attempt under the rows). In a
+## session the screen opens over its main menu on either side while the game goes on (app/game.gd):
+## the settings the session takes from the host's START or that would hold it up (SESSION_FIXED)
+## are shown but not changed, and the Network tab has the session's status and Disconnect. The
 ## directions move between the rows and fields by their places on the screen (up and down go on
 ## into the other column at a column's end); on a setting left
 ## and right (or Cross and Start) change it, Circle or Select (Esc) close the screen. Cross, Enter
@@ -43,7 +46,8 @@ const ROWS := [
 	["arcade_event_mode", "SETTINGS_ARCADE_EVENT_MODE_HELP"], ["arcade_hit_colour", "SETTINGS_ARCADE_HIT_COLOUR_HELP"],
 	["touch_controls", "SETTINGS_TOUCH_HELP"], ["touch_macros", "SETTINGS_MACROS_HELP"],
 	["touch_size", "SETTINGS_TOUCH_SIZE_HELP"], ["default_keys", "SETTINGS_DEFAULT_KEYS_HELP"],
-	["SETTINGS_NETWORK", ""], ["net_host", "SETTINGS_NET_HOST_HELP"], ["net_port", "SETTINGS_NET_PORT_HELP"],
+	["SETTINGS_NETWORK", ""], ["net_leave", "SETTINGS_NET_LEAVE_HELP"], ["net_host", "SETTINGS_NET_HOST_HELP"],
+	["net_port", "SETTINGS_NET_PORT_HELP"],
 	["net_upnp", "SETTINGS_NET_UPNP_HELP"], ["net_address", "SETTINGS_NET_ADDRESS_HELP"],
 	["net_join", "SETTINGS_NET_JOIN_HELP"], ["net_delay", "SETTINGS_NET_DELAY_HELP"],
 	["net_rollback", "SETTINGS_NET_ROLLBACK_HELP"],
@@ -61,10 +65,16 @@ static var tab_start := PackedInt32Array([0, ROWS.find(["SETTINGS_OPERATOR", ""]
 static var column_break := PackedInt32Array([ROWS.find(["SETTINGS_DISPLAY", ""]),
 	ROWS.find(["arcade_neutral_guard", "SETTINGS_ARCADE_NEUTRAL_GUARD_HELP"]),
 	ROWS.find(["touch_macros", "SETTINGS_MACROS_HELP"]), ROWS.find(["net_address", "SETTINGS_NET_ADDRESS_HELP"])])
-## The Network tab's buttons and text boxes (with their longest texts).
-const NET_ACTIONS := ["net_host", "net_join"]
+## The Network tab's buttons and text boxes (with their longest texts); in a session it has only
+## its Disconnect button (net_leave), outside one only the others.
+const NET_ACTIONS := ["net_host", "net_join", "net_leave"]
 const NET_FIELDS := {"net_address": 253, "net_port": 5}
 const NET_PREFIX := "net_"
+const NET_LEAVE := "net_leave"
+## Settings a netplay session does not change: the host's START gives the Gameplay fixes and the
+## game texts, the host's card saves, and a texture pack takes too long to load while the other
+## side waits.
+const SESSION_FIXED := ["gameplay_fixes", "game_texts", "memory_card", "texture_pack"]
 ## The characters a gamepad's Up / Down go through in a text box.
 const ADDRESS_CHARS := "0123456789.:abcdefghijklmnopqrstuvwxyz-"
 const PORT_CHARS := "0123456789"
@@ -451,10 +461,15 @@ func shown(i: int) -> bool:
 		return keyboard
 	var key := _key(i)
 	if key.begins_with(NET_PREFIX):
-		return Net.offered()
+		return Net.offered() and (key == NET_LEAVE) == Net.in_session()
 	if _is_group(i) or key == "back" or _is_level(i):
 		return true
 	return Settings.choices(key).size() > 1
+
+
+## Whether a setting stands as it is in this netplay session (SESSION_FIXED).
+static func fixed(i: int) -> bool:
+	return _key(i) in SESSION_FIXED and Net.in_session()
 
 
 func _is_level(i: int) -> bool:
@@ -552,8 +567,14 @@ func _change(i: int, step: int) -> void:
 		listening = i
 		return
 	var key := _key(i)
+	if fixed(i):
+		return
 	if NET_FIELDS.has(key):
 		_start_editing(i)
+	elif key == NET_LEAVE:
+		# The session ends for both (the other side hears a quit); the offline game comes back.
+		close()
+		Net.cancel()
 	elif key == "net_host":
 		if Net.hosting():
 			Net.cancel()
@@ -936,6 +957,8 @@ func _help(i: int) -> String:
 		help += " " + tr("SETTINGS_TEXTS_MISSING")
 	if _key(i) in GameSettings.OPERATOR_KEYS:
 		help += " " + tr("SETTINGS_OPERATOR_APPLY")
+	if fixed(i):
+		help += " " + tr("SETTINGS_SESSION_FIXED")
 	return help
 
 
@@ -948,9 +971,10 @@ func _draw_value(key: String, i: int, at: Vector2, width: float, row: float, tex
 			-1, text_size, VALUE)
 		return
 	var text := value_text(key)
-	if i == cursor:
+	if i == cursor and not fixed(i):
 		text = "<  %s  >" % text
-	draw_string(font, Vector2(at.x, at.y + row * 0.68), text, HORIZONTAL_ALIGNMENT_CENTER, width, text_size, VALUE)
+	draw_string(font, Vector2(at.x, at.y + row * 0.68), text, HORIZONTAL_ALIGNMENT_CENTER, width, text_size,
+		MUTED if fixed(i) else VALUE)
 
 
 ## A Network button (what pressing it does now) or text box (its text, else a muted hint; nothing
@@ -963,6 +987,10 @@ func _draw_net_value(key: String, i: int, text_size: int) -> void:
 	draw_rect(box, EDGE, false, 1.0)
 	var inset := _row * 0.2
 	var base := box.position.y + box.size.y * 0.5 + text_size * 0.35
+	if key == NET_LEAVE:
+		draw_string(font, Vector2(box.position.x, base), tr("SETTINGS_NET_DISCONNECT"), HORIZONTAL_ALIGNMENT_CENTER,
+			box.size.x, text_size, VALUE)
+		return
 	if key in NET_ACTIONS:
 		var active := Net.hosting() if key == "net_host" else Net.joining()
 		var label := tr("SETTINGS_NET_CANCEL") if active else tr("SETTINGS_NET_START" if key == "net_host" else "SETTINGS_NET_CONNECT")
@@ -977,7 +1005,7 @@ func _draw_net_value(key: String, i: int, text_size: int) -> void:
 
 ## The state of hosting or joining for the Network tab: the port and addresses to give the other
 ## player while hosting (and why the last player's attempt ended, when the host waits again), the
-## attempt, or why the last one ended.
+## attempt, the running session (this side's player, the input delay), or why the last one ended.
 func net_status() -> String:
 	match Net.phase():
 		NetPlay.Phase.PREPARING:
@@ -1006,7 +1034,10 @@ func net_status() -> String:
 		NetPlay.Phase.HANDSHAKE:
 			return tr("NET_STATUS_HANDSHAKE")
 		NetPlay.Phase.SESSION:
-			return tr("NET_STATUS_STARTING")
+			var s := Net.session
+			if s.state != NetSession.State.RUNNING:
+				return tr("NET_STATUS_STARTING")
+			return tr("NET_STATUS_SESSION") % [s.local_player + 1, s.delay]
 	return Net.end_message()
 
 

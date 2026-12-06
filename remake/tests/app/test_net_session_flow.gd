@@ -1,9 +1,9 @@
 extends TestSuite
 ## A netplay session's flow (NetRollback.enter_session and step_frame), as both sides and a log's
-## replay build and step it: from START it has no movies and no Theater music, EXIT in its main
-## menu, and opens the main menu through the transition screen as after a card read; a session
-## frame that starts a movie (Theater's movie page) ends it within the frame, so that a state copy
-## can take every session frame and the copy steps on as the original does.
+## replay build and step it: from START it has no movies and no Theater music, EXIT in its main menu
+## (reading DISCONNECT), and opens the main menu through the transition screen as after a card read;
+## a session frame that starts a movie (Theater's movie page) ends it within the frame, so that a
+## state copy can take every session frame and the copy steps on as the original does.
 
 const SEED := 77
 const MOVIE_LIMIT := 1200               ## frames to reach Theater and choose a movie
@@ -17,8 +17,9 @@ func test_session_flow_starts_at_the_main_menu() -> void:
 	SessionPlay.flow(_flow_content, _flow_data, start)
 	var flow := SessionPlay.flow(_flow_content, _flow_data, start)
 	expect(not flow.movies_available and not flow.theater.music_available, "no movies, no Theater music")
-	expect_equal(flow.data.menu_entries.filter(func(e: FlowData.MenuEntry) -> bool: return e.mode == MainMenu.MODE_EXIT).size(),
-		1, "one EXIT in the main menu")
+	var exits := flow.data.menu_entries.filter(func(e: FlowData.MenuEntry) -> bool: return e.mode == MainMenu.MODE_EXIT)
+	expect_equal(exits.size(), 1, "one EXIT in the main menu")
+	expect(exits.size() == 1 and (exits[0] as FlowData.MenuEntry).text == MainMenu.DISCONNECT_TEXT, "reading DISCONNECT")
 	expect_equal(flow.progress.save_data(), start.progress, "the host's progress")
 	expect_equal([flow.state, flow.progress.transition_target], [GameFlow.State.TRANSITION, GameFlow.State.MENU],
 		"to the main menu through the transition screen")

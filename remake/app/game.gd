@@ -12,8 +12,10 @@ extends GameShell
 ##
 ## A netplay session (the autoload `Net`, remake-plan.md#netplay) loads this scene again: the flow
 ## is built from the host's START (its seed, rules, text language and progress; no movies, no
-## Theater music, no settings) and the game runs as on a console with two pads, from the main menu:
-## the client is player 2. Each tick gives the session this side's pad word (its devices; a tap and
+## Theater music) and the game runs as on a console with two pads, from the main menu: the client is
+## player 2. The settings open over the main menu on either side, but the game does not wait: while
+## they are open this side's word is none, and those the session fixes stand (SettingsView); their
+## Network tab disconnects. Each tick gives the session this side's pad word (its devices; a tap and
 ## the focus pause when they press its player's Start; Escape on a pause menu) and steps the frames
 ## it gives (NetRollback): in lockstep once both sides' words are there; in rollback the shown flow
 ## runs ahead on predicted words while a second, confirmed flow steps the frames with both words,
@@ -22,8 +24,9 @@ extends GameShell
 ## built for the confirmed flow's fight. Every CHECKPOINT_INTERVAL confirmed frames the state digest
 ## goes to the other side. The game's own card reads find no save and its saves succeed on both
 ## sides; the host writes the confirmed flow's progress to its card when the game saves (unless
-## `--fresh`), the client never. The main menu's EXIT ends the session; the scene is loaded again
-## and the offline game goes on at the main menu, the host's with the session's progress.
+## `--fresh`), the client never. The main menu's EXIT (DISCONNECT there) or the settings' Disconnect
+## ends the session; the scene is loaded again and the offline game goes on at the main menu, the
+## host's with the session's progress.
 ##
 ## Command line (after `--`): `--screenshot=<path>` saves the frame after `--frames=<n>` steps
 ## and quits; `--speed=<n>` runs n steps per physics tick; `--seed=<n>` fixes the random
@@ -59,6 +62,9 @@ const NO_QUIT_FEATURES := ["web", "ios"]
 ## The game's overlays by logical id (the loader's slots): the screens' drawing reads their tables.
 const OVERLAY_NAMES := {0: "arcade", 1: "practice", 4: "select", 5: "title", 6: "ranking", 8: "ending", 9: "result"}
 const END_MESSAGE_MS := 6000               ## how long the reason a netplay session ended shows
+## A session log's replay after a frame: it plays on, is over with every checkpoint matched (the
+## log's end, or EXIT on its last frame), or is over with a difference.
+enum NetReplay { PLAYING, MATCHED, DIFFERS }
 
 
 ## What one step of the flow leaves to its presentation (_sim_step → _present).
@@ -602,9 +608,11 @@ func _on_setting_changed(key: String) -> void:
 			_rebuild_stages()
 
 
-## Whether the settings may open: on the main menu's list (not while it opens or leaves).
+## Whether the settings may open: on the main menu's list (not while it opens or leaves), in a
+## session too (not in a replay).
 func _settings_allowed() -> bool:
-	return flow != null and flow.state == GameFlow.State.MENU and flow.sub == 1 and _replay == null and net_start == null
+	return flow != null and flow.state == GameFlow.State.MENU and flow.sub == 1 and _replay == null \
+		and _net_replay == null
 
 
 ## A tap waiting for the next step is dropped as the settings open or close: the step does not run
@@ -621,7 +629,8 @@ func _on_settings_closed() -> void:
 	_tap = false
 	_release_pads = true
 	_show_touch()
-	if Settings.number("memory_card") != card.card:
+	# A session keeps its card (SettingsView.SESSION_FIXED).
+	if net_start == null and Settings.number("memory_card") != card.card:
 		_switch_card()
 
 
@@ -655,6 +664,7 @@ func _physics_process(_delta: float) -> void:
 		_net_replay_tick()
 		return
 	if net_start != null:
+		_net_settings()
 		_net_tick()
 		_rumble()
 		return
@@ -760,7 +770,9 @@ func _sim_step(pads: PackedInt32Array, local: bool) -> StepOutcome:
 	flow.step(pads)
 	_stepped = true
 	if flow.quit_requested:
-		_quit()
+		# A session log's replay ends there itself (_net_replay_frame).
+		if _net_replay == null:
+			_quit()
 		return null
 	# The harness's movies end on their first frame: the frame that started a blocking one finishes
 	# now, and its outputs after the movie are handled with the others.
@@ -875,26 +887,48 @@ func _present_corrected() -> void:
 ## `--net-replay`: the log's next frame, its digest compared with the log's checkpoint there.
 func _net_replay_tick() -> void:
 	_stepped = false
-	if steps >= _net_replay.frames():
-		Log.info("game: the session log ends after %d frames, every checkpoint matched" % steps)
+	if _net_replay_frame() != NetReplay.PLAYING:
 		_quit()
 		return
+	if options.screenshot_due(steps):
+		options.capture(get_viewport(), _quit)
+		set_physics_process(false)
+
+
+## The session log's next frame, its checkpoint compared (the result logged once the replay is
+## over). A session that ended at EXIT logged EXIT's frame last: choosing it before is a difference.
+func _net_replay_frame() -> NetReplay:
+	if steps >= _net_replay.frames():
+		Log.info("game: the session log ends after %d frames, every checkpoint matched" % steps)
+		return NetReplay.MATCHED
 	var p0 := _net_replay.pads[steps * 2]
 	var p1 := _net_replay.pads[steps * 2 + 1]
 	if (p0 | p1) & NetProtocol.ESCAPE_BIT and flow.pause_menu_open():
 		flow.escape_pressed = true
 	steps += 1
 	_step(PackedInt32Array([p0 & NetProtocol.PAD_MASK, p1 & NetProtocol.PAD_MASK]), false)
-	if _net_replay_checkpoints.has(steps):
-		var digest := StateDigest.of(flow)
-		if digest != _net_replay_checkpoints[steps]:
-			Log.error("game: the replay's state differs from the log's at frame %d (state %d sub %d)" % [steps,
-				flow.state, flow.sub])
-			_quit()
-			return
-	if options.screenshot_due(steps):
-		options.capture(get_viewport(), _quit)
-		set_physics_process(false)
+	if _net_replay_checkpoints.has(steps) and StateDigest.of(flow) != _net_replay_checkpoints[steps]:
+		Log.error("game: the replay's state differs from the log's at frame %d (state %d sub %d)" % [steps,
+			flow.state, flow.sub])
+		return NetReplay.DIFFERS
+	if not flow.quit_requested:
+		return NetReplay.PLAYING
+	if steps < _net_replay.frames():
+		Log.error("game: the replay chose EXIT at frame %d of the log's %d" % [steps, _net_replay.frames()])
+		return NetReplay.DIFFERS
+	Log.info("game: the session log ends at EXIT after %d frames, every checkpoint matched" % steps)
+	return NetReplay.MATCHED
+
+
+## The settings in a session, every tick: this side's Select opens them where they may open (as
+## offline), and while they are open its pads drive them (its word is none: `_net_word`).
+func _net_settings() -> void:
+	var held := Pads.held[Net.session.local_player] if Net.session != null else 0
+	if settings_view.visible:
+		settings_view.handle(held)
+	elif _settings_allowed() and held & ~_prev_pads & PadState.SELECT:
+		_open_settings()
+	_prev_pads = held
 
 
 ## This side's word for the session: its player's pad (every local device), or the pad script's
@@ -902,11 +936,19 @@ func _net_replay_tick() -> void:
 ## (a tap or pause for the other player's pad presses nothing: it would make this side a challenger);
 ## Escape on an open pause menu. The tap, the pause, an Escape and the pad script's lines are spent
 ## only on a tick whose word the session records (`records`); on a stalled tick the session keeps
-## the word it has.
+## the word it has. None while the settings are open, nor until the buttons that closed them are
+## released.
 func _net_word(player: int, records: bool) -> int:
 	# Escape is a one-tick press: one during a stall waits for the next recorded word.
 	_net_escape = _net_escape or (Pads.escape_pressed and flow.pause_menu_open())
 	if not records:
+		return 0
+	if settings_view.visible:
+		_tap = false
+		_net_escape = false
+		return 0
+	if _release_pads:
+		_release_pads = Pads.held[player] != 0
 		return 0
 	var word := Pads.held[player]
 	if not _pad_script.is_empty():

@@ -11,8 +11,8 @@ extends RefCounted
 ##
 ## A session is the whole game as on a console with two pads (`enter_session`): it starts at the
 ## main menu from the host's progress, the client is player 2, and it ends when the confirmed flow
-## chooses the main menu's EXIT. The live flow predicts through every screen: the copy covers the
-## whole game's state.
+## chooses the main menu's EXIT (DISCONNECT there). The live flow predicts through every screen:
+## the copy covers the whole game's state.
 ##
 ## A tick (the game's physics tick):
 ## 1. this side's word to the session, when it records one; the INPUT goes out;
@@ -198,12 +198,12 @@ static func calibrated(steps: PackedInt32Array, copies: PackedInt32Array, least:
 
 
 ## A session's flow as both sides build it from START (app/game.gd, the tests, a log's replay): no
-## movies and no Theater music (either side may lack them), EXIT in the main menu (it ends the
-## session), the host's progress, at the main menu.
+## movies and no Theater music (either side may lack them), EXIT in the main menu, reading
+## DISCONNECT (it ends the session), the host's progress, at the main menu.
 static func enter_session(flow: GameFlow, start: NetProtocol.Start) -> void:
 	flow.movies_available = false
 	flow.theater.music_available = false
-	MainMenu.add_exit(flow.data)
+	MainMenu.add_exit(flow.data, MainMenu.DISCONNECT_TEXT)
 	flow.progress.load_save_data(start.progress)
 	flow.menu.enter_with_progress()
 

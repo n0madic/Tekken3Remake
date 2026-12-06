@@ -3,7 +3,8 @@ extends FlowPart
 ## The main menu (title.ovl FUN_800DBBD0, game state 4; menu_sim.main_menu, verified): the list of
 ## modes, the cursor (up / down with repeat, wrapping; VS MODE is skipped with one controller),
 ## the choice (Start or a face button) and the time-out back to the title after 480 frames. The
-## remake adds one entry of its own, EXIT, after the game's last (`add_exit`): the application ends.
+## remake adds one entry of its own, EXIT, after the game's last (`add_exit`): the application ends
+## (in a netplay session, where it reads DISCONNECT, the session ends).
 
 const TIMEOUT := 0x1E1
 const SCROLL_STEP := 0x1C
@@ -16,6 +17,7 @@ const MODE_OPTIONS := 9
 const MODE_THEATER := 10
 const MODE_EXIT := 11                ## the remake's own entry: not a mode of the game
 const EXIT_TEXT := "EXIT"
+const DISCONNECT_TEXT := "DISCONNECT"  ## EXIT's text in a netplay session
 
 class Entry:
 	var entry: FlowData.MenuEntry
@@ -48,15 +50,17 @@ func cursor() -> int:
 	return g.progress.menu_cursor
 
 
-## Puts EXIT after the last entry of the game's list, in TIME ATTACK's colour (the last entry's
-## when the list has no TIME ATTACK; a list that has EXIT already is left as it is). The converted
+## Puts EXIT, reading `text`, after the last entry of the game's list, in TIME ATTACK's colour (the
+## last entry's when the list has no TIME ATTACK; a list that has EXIT already only takes the
+## text). The converted
 ## list never has it: the app adds it to the flow it plays, so the traces and the tests keep the
 ## original's list.
-static func add_exit(data: FlowData) -> void:
+static func add_exit(data: FlowData, text := EXIT_TEXT) -> void:
 	if data.menu_entries.is_empty():
 		return
 	for e in data.menu_entries:
 		if e.mode == MODE_EXIT:
+			e.text = text
 			return
 	var colour := data.menu_entries[-1].index
 	for e in data.menu_entries:
@@ -64,7 +68,7 @@ static func add_exit(data: FlowData) -> void:
 			colour = e.index
 			break
 	var exit := FlowData.MenuEntry.new()
-	exit.text = EXIT_TEXT
+	exit.text = text
 	exit.mode = MODE_EXIT
 	exit.two_players = 0
 	exit.index = colour
