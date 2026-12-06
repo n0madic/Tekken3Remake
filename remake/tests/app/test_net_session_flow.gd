@@ -13,10 +13,12 @@ func test_session_flow_starts_at_the_main_menu() -> void:
 	var start := _start()
 	if start == null:
 		return
+	# The game builds a side's two flows on one FlowData: both enter the session.
+	SessionPlay.flow(_flow_content, _flow_data, start)
 	var flow := SessionPlay.flow(_flow_content, _flow_data, start)
 	expect(not flow.movies_available and not flow.theater.music_available, "no movies, no Theater music")
-	expect(flow.data.menu_entries.any(func(e: FlowData.MenuEntry) -> bool: return e.mode == MainMenu.MODE_EXIT),
-		"EXIT in the main menu")
+	expect_equal(flow.data.menu_entries.filter(func(e: FlowData.MenuEntry) -> bool: return e.mode == MainMenu.MODE_EXIT).size(),
+		1, "one EXIT in the main menu")
 	expect_equal(flow.progress.save_data(), start.progress, "the host's progress")
 	expect_equal([flow.state, flow.progress.transition_target], [GameFlow.State.TRANSITION, GameFlow.State.MENU],
 		"to the main menu through the transition screen")

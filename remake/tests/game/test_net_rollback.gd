@@ -7,7 +7,7 @@ extends TestSuite
 ## EXIT was chosen on), their checkpoints are what the session logs give when replayed on one
 ## flow, the live flows ran ahead and were corrected without drift, and every sound and rumble of
 ## the confirmed line was presented (new frames and catch-ups, CatchUpEvents). VS MODE, Team Battle
-## (its results between fights) and Tekken Ball go so. A side that cannot predict steps the
+## (its results between fights), Tekken Ball and Arcade (the client only watching) go so. A side that cannot predict steps the
 ## confirmed frames alone while the other corrects for both; a drift of a confirmed flow is a
 ## desync, a drift of a live flow only a count.
 
@@ -55,6 +55,12 @@ func test_team_battle_with_rollback() -> void:
 
 func test_tekken_ball_with_rollback() -> void:
 	_session_with_rollback(GameMode.BALL)
+
+
+## A one-player mode: the client is player 2 of the console and only watches (its random pads hold
+## no Start, so it never comes in as a challenger).
+func test_arcade_with_rollback() -> void:
+	_session_with_rollback(GameMode.ARCADE)
 
 
 ## A whole session of `mode` from the main menu to EXIT, both sides predicting 8 frames.
