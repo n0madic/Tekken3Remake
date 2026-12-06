@@ -1,23 +1,24 @@
 extends TestSuite
 ## Rollback netplay over the whole game (NetRollback): two sides, each with its live and confirmed
-## flows built from the host's START as app/game.gd builds them, play VS MODE over a seeded bad
-## network with held random pads, and the host leaves with Start + Select. The confirmed flows stay
-## in step (the session ends normally, on the same frame), their checkpoints are what the session
-## logs give when replayed on one flow, the live flows ran ahead and were corrected without drift,
-## and every sound and rumble of the confirmed line was presented (new frames and catch-ups,
-## CatchUpEvents). A side that cannot predict steps the confirmed frames alone while the other
-## corrects for both; a drift of a confirmed flow is a desync, a drift of a live flow only a count.
+## flows built from the host's START as app/game.gd builds them (at the main menu), play over a
+## seeded bad network: the host chooses a mode, both play it with held random pads, and the host
+## leaves it with Start + Select and chooses EXIT (SessionPlay, as the side's live flow shows the
+## game). The confirmed flows stay in step (the session ends normally, on the same frame, the one
+## EXIT was chosen on), their checkpoints are what the session logs give when replayed on one
+## flow, the live flows ran ahead and were corrected without drift, and every sound and rumble of
+## the confirmed line was presented (new frames and catch-ups, CatchUpEvents). VS MODE, Team Battle
+## (its results between fights) and Tekken Ball go so. A side that cannot predict steps the
+## confirmed frames alone while the other corrects for both; a drift of a confirmed flow is a
+## desync, a drift of a live flow only a count.
 
 const SLOW := true
-const EXIT_FRAME := 2400                ## the host starts holding Start + Select (the soft reset)
+const EXIT_FRAME := 2400                ## the host starts leaving the mode (the soft reset), then EXIT
 const TICK_LIMIT := 5400
 const SHORT_FRAMES := 600               ## the shorter sessions' length
 const CORRUPT_FRAME := 300
 const DESYNC_TICKS := 1200
-const RANDOM_MASK := 0xFFFF & ~(PadState.START | PadState.SELECT)   ## no pause, no soft reset by chance
 const CHANGE_ODDS := 6                  ## a side's pads change on one tick in this many (else held)
 const ESCAPE_CHANCE := 0.02
-const SELECT_PERIOD := 8                ## frames between the exit's Select presses
 ## Events that are heard (sounds, rumble), for comparing what was presented with the confirmed line.
 const HEARD_KINDS: Array[int] = [SimEvents.Kind.SOUND, SimEvents.Kind.SOUND_AFTER_VOICE, SimEvents.Kind.SYSTEM_SOUND,
 	SimEvents.Kind.VIBRATE]
@@ -33,20 +34,35 @@ class Peer:
 	var word := 0
 	var constant := false                  ## always word 0 (every prediction comes true)
 	var fought := false
+	var fought_in := -1                    ## the mode of the confirmed flow's fights
 	var corrupt_confirmed_at := -1         ## the confirmed frame after which its random generator drifts
 	var corrupt_live_at := -1              ## the live frame after which its random generator drifts
-	var waited_at_end := false             ## the live flow stood at the transition screen while the session ran
 
 
 var _link: LoopbackTransport.Link
 var _now := 0
 var _ticks := 0
+var _mode := GameMode.VS                ## the mode the host chooses in the main menu
 
 
 func test_vs_session_with_rollback() -> void:
+	_session_with_rollback(GameMode.VS)
+
+
+func test_team_battle_with_rollback() -> void:
+	_session_with_rollback(GameMode.TEAM)
+
+
+func test_tekken_ball_with_rollback() -> void:
+	_session_with_rollback(GameMode.BALL)
+
+
+## A whole session of `mode` from the main menu to EXIT, both sides predicting 8 frames.
+func _session_with_rollback(mode: int) -> void:
 	var sides := _sides(_bad_link(), 8, 8)
 	if sides.is_empty():
 		return
+	_mode = mode
 	_run(sides, func() -> bool: return _both_ended(sides), TICK_LIMIT)
 	for side: Peer in sides:
 		var r := side.rollback
@@ -57,6 +73,8 @@ func test_vs_session_with_rollback() -> void:
 		if r == null:
 			return
 		expect(side.fought, "%s reached the fight" % who)
+		expect_equal(side.fought_in, mode, "%s fought in the mode the host chose" % who)
+		expect(r.confirmed.quit_requested, "%s's confirmed flow chose EXIT on its last frame" % who)
 		expect(r.rollbacks > 0, "%s corrected the live flow: %d" % [who, r.rollbacks])
 		expect(r.deepest <= side.session._window_limit, "%s stepped at most its prediction again: %d" % [who, r.deepest])
 		expect(side.session.window >= 1 and side.session.window <= r.ceiling,
@@ -69,8 +87,6 @@ func test_vs_session_with_rollback() -> void:
 		Log.info("test_net_rollback: " + r.summary())
 	expect_equal(sides[0].rollback.stepped, sides[1].rollback.stepped, "both end on the same frame")
 	expect(sides[0].rollback.stepped > EXIT_FRAME, "past frame %d (%d)" % [EXIT_FRAME, sides[0].rollback.stepped])
-	expect(sides[0].waited_at_end or sides[1].waited_at_end,
-		"a live flow reached the transition screen first, and the session went on until the confirmed one did")
 
 
 ## Sides that predict different depths, and one that cannot predict: it steps the confirmed frames
@@ -205,10 +221,9 @@ func _tick(side: Peer) -> void:
 	if side.corrupt_confirmed_at >= 0 and r.stepped >= side.corrupt_confirmed_at:
 		r.confirmed.fight.rng.state += 1
 		side.corrupt_confirmed_at = -1
-	side.fought = side.fought or r.confirmed.state == GameFlow.State.FIGHT
-	if r.rollback() and r.live.state == GameFlow.State.TRANSITION and r.confirmed.state != GameFlow.State.TRANSITION \
-			and s.state == NetSession.State.RUNNING:
-		side.waited_at_end = true
+	if r.confirmed.state == GameFlow.State.FIGHT:
+		side.fought = true
+		side.fought_in = r.confirmed.region.mode
 
 
 static func _hear(side: Peer, items: Array) -> void:
@@ -220,26 +235,18 @@ static func _hear(side: Peer, items: Array) -> void:
 
 ## The session's flow as the game builds it (app/game.gd _load and _start_session).
 func _build(start: NetProtocol.Start) -> GameFlow:
-	var flow := GameFlow.new(_flow_content, _flow_data, RuleSet.from_bits(start.rules), start.seed)
-	flow.movies_available = false
-	flow.progress.load_save_data(start.progress)
-	flow.menu.start_from_boot(GameMode.VS, 1)
-	return flow
+	return SessionPlay.flow(_flow_content, _flow_data, start)
 
 
-## Random pads (no Start or Select) held a few ticks, now and then Escape; from EXIT_FRAME the host
-## holds Start and presses Select again and again.
+## In the mode random pads (no Start or Select) held a few ticks, now and then Escape; the menus and
+## the way out as SessionPlay plays them, from what the live flow shows.
 func _word(side: Peer) -> int:
 	if side.constant:
 		return 0
-	var frame := side.session.frame
-	if frame >= EXIT_FRAME:
-		if not side.session.is_host:
-			return 0
-		return PadState.START | (PadState.SELECT if (frame / SELECT_PERIOD) % 2 == 1 else 0)
 	if side.rng.randi() % CHANGE_ODDS == 0:
-		side.word = side.rng.randi() & RANDOM_MASK
-	return side.word | (NetProtocol.ESCAPE_BIT if side.rng.randf() < ESCAPE_CHANCE else 0)
+		side.word = side.rng.randi() & SessionPlay.RANDOM_MASK
+	var played := side.word | (NetProtocol.ESCAPE_BIT if side.rng.randf() < ESCAPE_CHANCE else 0)
+	return SessionPlay.word(side.rollback.live, side.session.is_host, side.session.frame, _mode, EXIT_FRAME, played)
 
 
 ## The session's log replayed on one flow: its checkpoints are the confirmed flow's, and every sound
@@ -253,11 +260,7 @@ func _expect_replay(side: Peer) -> void:
 	var flow := _build(side.session.start_message)
 	var line: Dictionary[int, int] = {}
 	for f in record.frames():
-		var p0 := record.pads[f * 2]
-		var p1 := record.pads[f * 2 + 1]
-		if (p0 | p1) & NetProtocol.ESCAPE_BIT and flow.pause_menu_open():
-			flow.escape_pressed = true
-		flow.step(PackedInt32Array([p0 & NetProtocol.PAD_MASK, p1 & NetProtocol.PAD_MASK]))
+		NetRollback.step_frame(flow, NetSession.pads_of(record.pads[f * 2], record.pads[f * 2 + 1]))
 		for e: SimEvents.Event in flow.sim.events.items:
 			if e.kind in HEARD_KINDS:
 				var k := CatchUpEvents.key(e)

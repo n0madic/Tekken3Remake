@@ -326,6 +326,15 @@ func start_blocking_movie(id: int) -> void:
 		movie_result = 1
 
 
+## The rest of the frame that started a blocking movie, as if the movie had ended on its first
+## frame: a trace replay's do (the harness's), and a netplay session's (it plays none, and a state
+## copy never takes a frame that waits for one). The steps that finish it read no pads.
+func finish_movie(buttons: PackedInt32Array) -> void:
+	while movie_blocking:
+		movie_result = 1
+		step(buttons)
+
+
 ## FUN_8006BCC8: whether the music has started. The remake's music starts at once, as the game's
 ## does with no stream playing: the first call of the session only counts the stream's timer
 ## down, later calls run FUN_8006AE4C (the volume up).

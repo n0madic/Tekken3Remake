@@ -1,19 +1,18 @@
 extends TestSuite
 ## Netplay lockstep over the whole game: two GameFlows, each driven by its own NetSession over a
 ## seeded bad network (LoopbackTransport), build their flows from the host's START as app/game.gd
-## does, play VS MODE with seeded random pads (the character select, the VS screen, the fight) and
-## leave it with the game's Start + Select. Both flows have the same StateDigest after every frame
-## and the session ends normally; a state that drifts on one side and a flow built with other
-## rules end it with a desync.
+## does (at the main menu), the host chooses VS MODE, both play it with seeded random pads (the
+## character select, the VS screen, the fight), and the host leaves it with the game's Start +
+## Select and chooses EXIT (SessionPlay). Both flows have the same StateDigest after every frame and
+## the session ends normally on the frame EXIT was chosen; a state that drifts on one side and a
+## flow built with other rules end it with a desync.
 
 const SLOW := true
-const EXIT_FRAME := 2400                ## the host starts holding Start + Select (the soft reset)
+const EXIT_FRAME := 2400                ## the host starts leaving VS MODE (the soft reset), then EXIT
 const TICK_LIMIT := 4800
 const CORRUPT_FRAME := 300
 const DESYNC_TICKS := 1200
-const RANDOM_MASK := 0xFFFF & ~(PadState.START | PadState.SELECT)   ## no pause, no soft reset by chance
 const ESCAPE_CHANCE := 0.02
-const SELECT_PERIOD := 8                ## frames between the exit's Select presses
 
 
 class Peer:
@@ -41,6 +40,8 @@ func test_vs_session_stays_in_step() -> void:
 		expect_equal(side.session.end_reason, NetSession.EndReason.NORMAL, "player %d's session ends normally (%s)" % [
 			side.session.local_player + 1, side.session.end_detail])
 		expect(side.fought, "player %d reached the fight" % (side.session.local_player + 1))
+		expect(side.flow.quit_requested, "player %d's flow chose EXIT on its last frame" % (side.session.local_player + 1))
+	expect_equal(sides[0].digests.size(), sides[1].digests.size(), "both end on the same frame")
 	var count := mini(sides[0].digests.size(), sides[1].digests.size())
 	expect(count > EXIT_FRAME, "both played past frame %d (%d)" % [EXIT_FRAME, count])
 	for f in count:
@@ -136,40 +137,29 @@ func _tick(side: Peer) -> void:
 	if pads.is_empty():
 		return
 	var flow := side.flow
-	if pads[2] != 0 and flow.pause_menu_open():
-		flow.escape_pressed = true
-	flow.step(PackedInt32Array([pads[0], pads[1]]))
+	NetRollback.step_frame(flow, pads)
 	side.fought = side.fought or flow.state == GameFlow.State.FIGHT
 	if s.frame == side.corrupt_at:
 		flow.fight.rng.state += 1
 	side.digests.append(StateDigest.of(flow))
 	if s.frame % NetSession.CHECKPOINT_INTERVAL == 0:
 		s.checkpoint(s.frame, StateDigest.of(flow))
-	if flow.state == GameFlow.State.TRANSITION:
+	if flow.quit_requested:
 		s.end(NetSession.EndReason.NORMAL)
 
 
 ## The session's flow as the game builds it (app/game.gd _load and _start_session).
 func _build(start: NetProtocol.Start, rules_flip: int) -> GameFlow:
-	var flow := GameFlow.new(_flow_content, _flow_data, RuleSet.from_bits(start.rules ^ rules_flip), start.seed)
-	flow.movies_available = false
-	flow.progress.load_save_data(start.progress)
-	flow.menu.start_from_boot(GameMode.VS, 1)
-	return flow
+	return SessionPlay.flow(_flow_content, _flow_data, start, rules_flip)
 
 
-## Random pads (no Start or Select), now and then Escape; from EXIT_FRAME the host holds Start and
-## presses Select again and again.
+## In VS MODE random pads (no Start or Select), now and then Escape; the menus and the way out as
+## SessionPlay plays them.
 func _word(side: Peer) -> int:
-	var frame := side.session.frame
-	if frame >= EXIT_FRAME:
-		if not side.session.is_host:
-			return 0
-		return PadState.START | (PadState.SELECT if (frame / SELECT_PERIOD) % 2 == 1 else 0)
-	var word := side.rng.randi() & RANDOM_MASK
+	var word := side.rng.randi() & SessionPlay.RANDOM_MASK
 	if side.rng.randf() < ESCAPE_CHANCE:
 		word |= NetProtocol.ESCAPE_BIT
-	return word
+	return SessionPlay.word(side.flow, side.session.is_host, side.session.frame, GameMode.VS, EXIT_FRAME, word)
 
 
 static func _both_ended(sides: Array[Peer]) -> bool:

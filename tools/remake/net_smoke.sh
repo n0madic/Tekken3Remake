@@ -1,7 +1,8 @@
 #!/bin/sh
 # Netplay end to end on one machine: two headless games, one hosting on localhost and one joining
-# it, play VS MODE from the same pad script (each its own player's column) for FRAMES session
-# frames, then their session logs (NetLog) are compared: one configuration, the same pads of both
+# it, play from the same pad script (each its own player's column) for FRAMES session frames: the
+# session starts at the main menu, the host chooses GAME there, and both play it with random pads.
+# Then their session logs (NetLog) are compared: one configuration, the same pads of both
 # players on every frame, the same state digest at every checkpoint. The host's delay must be the
 # one its handshake's round trip asks for (NetSession.auto_delay, less rollback's reduction), and
 # each side's connection statistics are shown (round trips in the session against the handshake's,
@@ -14,11 +15,12 @@
 # are corrected; the games' logs must count rollbacks), uneven (the host predicts 4 frames, the
 # client none, as a fast machine against a slow phone: the client plays the confirmed frames alone,
 # the host corrects for both) or lockstep. LAG (default 40,0.05 in rollback and uneven: 40 ms and
-# 5 % of the input packets lost, `--net-lag`; none in lockstep unless given), FRAMES (1800), PORT (31399), OUT (a new
-# temporary folder: the logs, pad script and the games' output), GODOT as for run_tests.sh. Needs
-# a converted game (remake/imported). The games run with `--fresh`: they read and write no memory
-# card nor netplay's session costs, and change no setting (`--net-rollback` holds for the session
-# only).
+# 5 % of the input packets lost, `--net-lag`; none in lockstep unless given), GAME (vs, team or
+# ball: the mode the host chooses), FRAMES (1800), PORT (31399), OUT (a new temporary folder: the
+# logs, pad script and the games' output), GODOT as for run_tests.sh. Needs a converted game
+# (remake/imported). The games run with `--fresh`: they read and write no memory card nor
+# netplay's session costs, and change no setting (`--net-rollback` holds for the session only);
+# `--unlock` opens every mode in the menu, in memory only.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -32,6 +34,7 @@ if [ -z "${GODOT:-}" ]; then
 fi
 FRAMES=${FRAMES:-1800}
 MODE=${MODE:-rollback}
+GAME=${GAME:-vs}
 HOST_OPTIONS=""
 CLIENT_OPTIONS=""
 case "$MODE" in
@@ -44,6 +47,10 @@ case "$MODE" in
 	lockstep) NET_OPTIONS="--net-rollback=off${LAG:+ --net-lag=$LAG}" ;;
 	*) echo "net_smoke: MODE is rollback, uneven or lockstep" >&2; exit 2 ;;
 esac
+case "$GAME" in
+	vs | team | ball) ;;
+	*) echo "net_smoke: GAME is vs, team or ball" >&2; exit 2 ;;
+esac
 PORT=${PORT:-31399}
 OUT=${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/net_smoke.XXXXXX")}
 mkdir -p "$OUT"
@@ -53,17 +60,25 @@ if [ ! -f "$PROJECT/imported/manifest.json" ]; then
 	exit 2
 fi
 
-# The pad script: each line holds both players' words for a few frames; no Start or Select (no
-# pause, no soft reset by chance), so the players pick their fighters and fight.
-python3 - "$OUT/pads.txt" "$FRAMES" <<'EOF'
+# The pad script: each line holds both players' words for a few frames. The host waits for the main
+# menu, moves its cursor down to GAME's entry (every mode unlocked, the cursor on the first) and
+# chooses it with Cross; then random words with no Start or Select (no pause, no soft reset by
+# chance), so the players pick their fighters and fight.
+python3 - "$OUT/pads.txt" "$FRAMES" "$GAME" <<'EOF'
 import random
 import sys
 
-path, frames = sys.argv[1], int(sys.argv[2])
+path, frames, game = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+# The main menu's entries down to each mode: ARCADE, VS, TEAM BATTLE, TIME ATTACK, SURVIVAL, TEKKEN BALL.
+DOWNS = {"vs": 1, "team": 2, "ball": 5}
+DOWN, CROSS = 0x4000, 0x40
 rng = random.Random(7)
 mask = 0xFFFF & ~(0x800 | 0x100)
 with open(path, "w") as f:
-	total = 0
+	menu = [(60, 0, 0)] + [(2, DOWN, 0), (10, 0, 0)] * DOWNS[game] + [(2, CROSS, 0), (30, 0, 0)]
+	for line in menu:
+		f.write("%d %x %x\n" % line)
+	total = sum(steps for steps, _, _ in menu)
 	while total < frames * 2:
 		steps = rng.randint(1, 8)
 		f.write("%d %x %x\n" % (steps, rng.getrandbits(16) & mask, rng.getrandbits(16) & mask))
@@ -72,7 +87,7 @@ EOF
 
 run() {
 	# shellcheck disable=SC2086
-	"$GODOT" --headless --path "$PROJECT" -- --fresh --net-frames="$FRAMES" --pads="$OUT/pads.txt" $NET_OPTIONS "$@"
+	"$GODOT" --headless --path "$PROJECT" -- --fresh --unlock --net-frames="$FRAMES" --pads="$OUT/pads.txt" $NET_OPTIONS "$@"
 }
 
 # shellcheck disable=SC2086
@@ -96,7 +111,7 @@ import re
 import struct
 import sys
 
-LOG_VERSION = 3
+LOG_VERSION = 4
 FRAME_MS = 1000.0 / 60.0
 MAX_DELAY = 8
 ROLLBACK_COVER = 4
@@ -172,7 +187,7 @@ if host["rollback"] != (mode != "lockstep"):
 rollbacks = {}
 for name, path in [("host", sys.argv[5]), ("client", sys.argv[6])]:
 	found = re.search(r"netplay: (.*), (\d+) frames, (\d+) rollbacks \(deepest (\d+)\), (\d+) drifts, .*, "
-		r"(\d+) stalls \((\d+) ticks\), (\d+) ticks left out", open(path).read())
+		r"(\d+) stalls \((\d+) ticks\), (\d+) ticks left out; fights: (\d+) steps", open(path).read())
 	if not found:
 		problems.append("the %s logged no session statistics" % name)
 		continue
@@ -181,6 +196,8 @@ for name, path in [("host", sys.argv[5]), ("client", sys.argv[6])]:
 	rollbacks[name] = (found[1], int(found[3]))
 	if int(found[5]) != 0:
 		problems.append("the %s's live flow drifted" % name)
+	if int(found[9]) == 0:
+		problems.append("the %s never fought (the main menu's choice missed the mode?)" % name)
 	link = re.search(r"netplay: link: (.*)", open(path).read())
 	if link:
 		print("net_smoke: %s: %s" % (name, link[1]))

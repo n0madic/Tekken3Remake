@@ -154,14 +154,24 @@ func _step() -> void:
 			g.goto_transition(GameFlow.State.TITLE)
 
 
-## The remake's way into a mode without the title and the menu (a netplay session starts VS MODE
-## at once): on a flow just built, what the boot leaves for the loader (no mode overlay loaded) and
-## what the menu's opening sets up (controllers, players, the key tables from the progress), then
-## the mode starts as the menu's choice by `players` (the pads that chose: bit 0 player 1) starts it.
+## The remake's way into a mode without the title and the menu (the tests start modes so): on a flow
+## just built, what the boot leaves for the loader (no mode overlay loaded) and what the menu's
+## opening sets up (controllers, players, the key tables from the progress), then the mode starts
+## as the menu's choice by `players` (the pads that chose: bit 0 player 1) starts it.
 func start_from_boot(mode: int, players: int) -> void:
 	g.region.loaded_mode_overlay = 0xFF
 	_reset_players()
 	ModeStart.start(g, mode, players)
+
+
+## The remake's way to the main menu with a progress the flow did not read itself (a netplay
+## session's, from the host's; the offline game's after a session): the card counts as read (the
+## transition screen saves rather than reads it), no mode overlay is loaded, and the menu opens
+## through the transition screen, as after a memory card switch.
+func enter_with_progress() -> void:
+	g.progress.card_read = 1
+	g.region.loaded_mode_overlay = 0xFF
+	g.goto_transition(GameFlow.State.MENU)
 
 
 ## Sub-state 0: the controllers reset, the players and the key configuration, the entries (Tekken

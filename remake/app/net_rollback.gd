@@ -9,18 +9,22 @@ extends RefCounted
 ## the next copy: the drift count says so (the live flow's checkpoint digest against the confirmed
 ## one's, for frames stepped since the last copy). In lockstep the two are one flow.
 ##
+## A session is the whole game as on a console with two pads (`enter_session`): it starts at the
+## main menu from the host's progress, the client is player 2, and it ends when the confirmed flow
+## chooses the main menu's EXIT. The live flow predicts through every screen: the copy covers the
+## whole game's state.
+##
 ## A tick (the game's physics tick):
 ## 1. this side's word to the session, when it records one; the INPUT goes out;
 ## 2. the misprediction the session found, if any (the live digests from there on are void);
-## 3. the confirmed flow steps the frames that came, up to the live flow's frame: checkpoints, and
-##    the session's end when it reaches the transition screen (VS MODE left);
-## 4. after a misprediction: the copy, and the live flow steps again to its frame, stopping at a
-##    predicted transition screen; the frames from the misprediction on are the corrected line
-##    (`corrected_events`, for CatchUpEvents);
-## 5. a new live frame, unless the pace leaves this tick out, the window is full, the live flow
-##    stands at a predicted transition screen (it waits for the confirmed flow, a stall like a full
-##    window's: "Waiting for opponent…" shows when the words stop coming) or this tick's correction
-##    already took NetBench.BUDGET_USEC.
+## 3. the confirmed flow steps the frames that came, up to the live flow's frame: checkpoints, the
+##    saves the game asks for (`save_requested`, `left_options`: the host writes them), and the
+##    session's end when it chooses EXIT;
+## 4. after a misprediction: the copy, and the live flow steps again to its frame; the frames from
+##    the misprediction on are the corrected line (`corrected_events`, for CatchUpEvents);
+## 5. a new live frame, unless the pace leaves this tick out, the window is full (a stall: "Waiting
+##    for opponent…" shows when the words stop coming) or this tick's correction already took
+##    NetBench.BUDGET_USEC.
 ##
 ## The window follows this session's own costs (the self-test's, HELLO's prediction, are a fight
 ## alone in a thread, before the game renders: a session's steps cost 2 to 8 times as much): every
@@ -62,6 +66,10 @@ var corrected_rounds := PackedInt32Array()  ## per corrected frame: the fight's 
 ## The correction stepped the live flow again. Without, the copy reached its frame: its state is
 ## right but its frame's outputs (texts, fades, events) are the mispredicted frame's, not to be shown.
 var restepped := false
+## A frame the confirmed flow stepped asked for a save (GameFlow.save_requested: the auto save).
+var save_requested := false
+## A frame the confirmed flow stepped left OPTIONS (ProgressCard.saves_options decides the save).
+var left_options := false
 
 # Statistics.
 var rollbacks := 0
@@ -105,6 +113,8 @@ func tick(local_word: int, skip: bool) -> void:
 	corrected_events = []
 	corrected_rounds = PackedInt32Array()
 	restepped = false
+	save_requested = false
+	left_options = false
 	_ticks += 1
 	_tick_loaded = false
 	var s := session
@@ -127,9 +137,6 @@ func tick(local_word: int, skip: bool) -> void:
 			return
 		if mismatch >= 0:
 			_correct()
-	if rollback() and live.state == GameFlow.State.TRANSITION:
-		s.stall()                           # it waits for the confirmed flow, that is for words
-		return
 	if skip:
 		return
 	if corrected and Time.get_ticks_usec() - started > NetBench.BUDGET_USEC:
@@ -190,16 +197,40 @@ static func calibrated(steps: PackedInt32Array, copies: PackedInt32Array, least:
 	return mini(maxi(p, maxi(least, 1)), maxi(most, 1))
 
 
-## The flow steps one frame with the session's pads (an Escape on an open pause menu leaves it).
-func _step(flow: GameFlow, pads: PackedInt32Array) -> void:
+## A session's flow as both sides build it from START (app/game.gd, the tests, a log's replay): no
+## movies and no Theater music (either side may lack them), EXIT in the main menu (it ends the
+## session), the host's progress, at the main menu.
+static func enter_session(flow: GameFlow, start: NetProtocol.Start) -> void:
+	flow.movies_available = false
+	flow.theater.music_available = false
+	MainMenu.add_exit(flow.data)
+	flow.progress.load_save_data(start.progress)
+	flow.menu.enter_with_progress()
+
+
+## One session frame of `flow` on the session's pads (NetSession.pads: player 1's, player 2's,
+## Escape): an Escape on an open pause menu leaves it, and a blocking movie the frame starts ends
+## within it (GameFlow.finish_movie). A session's log replays its frames the same way.
+static func step_frame(flow: GameFlow, pads: PackedInt32Array) -> void:
 	if pads[2] != 0 and flow.pause_menu_open():
 		flow.escape_pressed = true
+	var words := PackedInt32Array([pads[0], pads[1]])
+	flow.step(words)
+	flow.finish_movie(words)
+	assert(flow.movie_started < 0, "netplay: a session plays no movie")
+
+
+## The flow steps one session frame, timed; the confirmed flow's frame may ask for a save.
+func _step(flow: GameFlow, pads: PackedInt32Array) -> void:
 	var loads := _loads(flow)
 	var fighting := flow.state == GameFlow.State.FIGHT
+	var in_options := flow.state == GameFlow.State.OPTIONS
 	var t := Time.get_ticks_usec()
-	flow.step(PackedInt32Array([pads[0], pads[1]]))
+	step_frame(flow, pads)
 	_count_step(Time.get_ticks_usec() - t, fighting, _loads(flow) != loads)
-	assert(flow.movie_started < 0 and not flow.quit_requested, "netplay: a session never starts a movie nor quits")
+	if flow == confirmed:
+		save_requested = save_requested or flow.save_requested
+		left_options = left_options or (in_options and flow.state != GameFlow.State.OPTIONS)
 
 
 ## A step of `usec`: a frame that loaded a fight or a model is no sample; a fight's frame is one.
@@ -245,7 +276,7 @@ func _confirm(mismatch: int) -> void:
 
 
 ## After a confirmed frame: the session's log, the checkpoint (compared with the live flow's) and
-## the end at the transition screen.
+## the end when the main menu's EXIT was chosen.
 func _confirmed_step() -> void:
 	var s := session
 	stepped += 1
@@ -258,7 +289,7 @@ func _confirmed_step() -> void:
 				drifts += 1
 				Log.warning("netplay: the live flow drifted from the confirmed one by frame %d" % stepped)
 			_live_digests.erase(stepped)
-	if confirmed.state == GameFlow.State.TRANSITION:
+	if confirmed.quit_requested:
 		s.end(NetSession.EndReason.NORMAL)
 
 
@@ -279,9 +310,6 @@ func _correct() -> void:
 		_add_corrected(f, live)
 		if (f + 1) % NetSession.CHECKPOINT_INTERVAL == 0:
 			_live_digests[f + 1] = StateDigest.of(live)
-		if live.state == GameFlow.State.TRANSITION:
-			s.set_frame(f + 1)
-			break
 
 
 ## Frame `f` of the corrected line, as `flow` just stepped it.

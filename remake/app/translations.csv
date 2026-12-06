@@ -116,7 +116,7 @@ MISSING_ASSETS,"Converted assets are missing.
 Run: python3 tools/remake_import/convert.py","変換済みのデータがありません。
 実行してください：python3 tools/remake_import/convert.py"
 SETTINGS_TAB_NETWORK,Network,ネットワーク
-SETTINGS_NETWORK,Network game (VS MODE),ネットワーク対戦（対戦モード）
+SETTINGS_NETWORK,Network game,ネットワーク対戦
 SETTING_NET_HOST,Host a game,ゲームを開く
 SETTING_NET_PORT,Port,ポート
 SETTING_NET_UPNP,UPnP,UPnP
@@ -124,7 +124,7 @@ SETTING_NET_ADDRESS,Host's address,ホストのアドレス
 SETTING_NET_JOIN,Join the game,ゲームに参加
 SETTING_NET_DELAY,Input delay,入力遅延
 SETTING_NET_ROLLBACK,Rollback,ロールバック
-SETTINGS_NET_HOST_HELP,"Waits for the other player on the UDP port below; give them an address from the status. The session plays VS MODE with your progress, Gameplay fixes and game texts, and saves nothing.",下のUDPポートで相手を待ちます。状況欄のアドレスを相手に伝えてください。対戦モードをあなたの進行状況・ゲームプレイ修正・ゲームのテキストで遊び、何も保存しません。
+SETTINGS_NET_HOST_HELP,"Waits for the other player on the UDP port below; give them an address from the status. The whole game is played from your main menu, the other as player 2, with your progress, Gameplay fixes and game texts; your card saves it.",下のUDPポートで相手を待ちます。状況欄のアドレスを相手に伝えてください。あなたの進行状況と設定で、メインメニューからゲーム全体を相手（2P）と遊び、あなたのカードに保存します。
 SETTINGS_NET_PORT_HELP,"The UDP port to host on, and to join when the address has none. Empty: 31313.",ホストするUDPポート（アドレスにポートがないときは参加にも使います）。空欄は31313。
 SETTINGS_NET_UPNP_HELP,"Asks the router to forward the port, so that players on the internet can join. Without it, forward the UDP port on the router yourself.",ルーターにポートの転送を依頼し、インターネットの相手が参加できるようにします。オフの場合はルーターでUDPポートを転送してください。
 SETTINGS_NET_ADDRESS_HELP,"The host's name or IP address, optionally with :port.",ホストの名前またはIPアドレス（:ポート を付けられます）。

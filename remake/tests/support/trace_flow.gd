@@ -60,9 +60,7 @@ func frame(flow: GameFlow, frame_pads: PackedInt32Array) -> void:
 ## One frame as the harness plays it: its movies end on their first frame.
 static func step(flow: GameFlow, frame_pads: PackedInt32Array) -> void:
 	flow.step(frame_pads)
-	while flow.movie_blocking:
-		flow.movie_result = 1
-		flow.step(frame_pads)
+	flow.finish_movie(frame_pads)
 	if flow.movie_started >= 0:
 		flow.movie_result = 1
 

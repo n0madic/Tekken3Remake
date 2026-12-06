@@ -12,15 +12,18 @@ extends GameShell
 ##
 ## A netplay session (the autoload `Net`, remake-plan.md#netplay) loads this scene again: the flow
 ## is built from the host's START (its seed, rules, text language and progress; no movies, no
-## memory card, no EXIT) and starts VS MODE at once. Each tick then gives the session this side's
-## pad word (its devices, a tap, the focus pause, Escape on a pause menu) and steps the frames it
-## gives (NetRollback): in lockstep once both sides' words are there; in rollback the shown flow
+## Theater music, no settings) and the game runs as on a console with two pads, from the main menu:
+## the client is player 2. Each tick gives the session this side's pad word (its devices; a tap and
+## the focus pause when they press its player's Start; Escape on a pause menu) and steps the frames
+## it gives (NetRollback): in lockstep once both sides' words are there; in rollback the shown flow
 ## runs ahead on predicted words while a second, confirmed flow steps the frames with both words,
 ## and a misprediction makes the shown flow the confirmed one again and steps it on (what the
 ## corrected frames played that was not heard is played then: CatchUpEvents). The fight's view is
 ## built for the confirmed flow's fight. Every CHECKPOINT_INTERVAL confirmed frames the state digest
-## goes to the other side. Leaving VS MODE (the game's Start + Select or the pause menu's reset) ends
-## the session; the scene is loaded again and the offline game goes on at the main menu.
+## goes to the other side. The game's own card reads find no save and its saves succeed on both
+## sides; the host writes the confirmed flow's progress to its card when the game saves (unless
+## `--fresh`), the client never. The main menu's EXIT ends the session; the scene is loaded again
+## and the offline game goes on at the main menu, the host's with the session's progress.
 ##
 ## Command line (after `--`): `--screenshot=<path>` saves the frame after `--frames=<n>` steps
 ## and quits; `--speed=<n>` runs n steps per physics tick; `--seed=<n>` fixes the random
@@ -216,7 +219,8 @@ func _load() -> void:
 	var data := FlowData.load_from(Assets.path("tables/flow.json"))
 	if not replay_name.is_empty():
 		_load_replay()
-	# A trace replay keeps the game's own list of modes, with no EXIT.
+	# A trace replay keeps the game's own list of modes, with no EXIT; a session's flows have it on
+	# every platform (it ends the session: NetRollback.enter_session).
 	if _replay == null and net_start == null and not NO_QUIT_FEATURES.any(OS.has_feature):
 		MainMenu.add_exit(data)
 	if net_start != null:
@@ -233,12 +237,13 @@ func _load() -> void:
 	flow = _new_flow(data)
 	if flow.movies_available:
 		movies = JsonFile.read(Assets.path("movies/movies.json"))
-	# A fresh session (`--fresh`, a replay) and a netplay session leave the save file as it is.
-	var own_card := not fresh and net_start == null
+	# A fresh game (`--fresh`, a replay), a netplay client and a session log's replay leave the save
+	# file as it is; a host saves the session's progress (`_host_write`).
+	var own_card := not fresh and (net_start == null or _hosting())
 	card.reads = own_card
 	card.writes = own_card
 	card.auto_save_default = own_card
-	card.unlock_all = unlock_all and net_start == null
+	card.unlock_all = unlock_all and (net_start == null or _hosting())
 	card.defaults = flow.progress.save_data()
 	card.select(Settings.number("memory_card"))
 	_use_card(flow)
@@ -289,24 +294,29 @@ func _use_card(f: GameFlow) -> void:
 	f.options.save_writer = card.write
 
 
-## The session's flow from the host's progress, straight into VS MODE (as the main menu's choice by
-## player 1); its digest tells the other side that both start from the same state. In rollback a
-## second flow, the confirmed one (NetRollback), starts the same way, on a side that predicts (one
-## whose window is 0 steps the confirmed frames alone, as in lockstep).
+## The session's flow from the host's progress, at the main menu; its digest tells the other side
+## that both start from the same state. In rollback a second flow, the confirmed one (NetRollback),
+## starts the same way, on a side that predicts (one whose window is 0 steps the confirmed frames
+## alone, as in lockstep). A host's card is read first: leaving OPTIONS saves as it says
+## (ProgressCard.saves_options).
 func _start_session() -> void:
-	_enter_session(flow)
 	if _net_replay != null:
+		_enter_session(flow, true)
 		Log.info("game: replaying a session log of %d frames (player %d's side), seed %d" % [_net_replay.frames(),
 			_net_replay.local_player + 1, seed])
 		if _net_replay.code_digest != SimCodeDigest.of():
 			Log.warning("game: the session log was played by another build of the game; its checkpoints may differ")
 		return
 	var s := Net.session
+	if _hosting():
+		card.read()
 	var confirmed: GameFlow = null
 	if s.rollback and s.window > 0:
 		confirmed = _new_flow(flow.data)
-		_use_card(confirmed)
-		_enter_session(confirmed)
+		# The attract demonstration shows the live flow's performance: the confirmed one's has no view.
+		confirmed.performance_factory = func(number: int) -> EnbuPerformance: return _enbu_assets().performance(number)
+		_enter_session(confirmed, true)
+	_enter_session(flow, confirmed == null)
 	_rollback = NetRollback.new(s, flow, confirmed)
 	var digest := StateDigest.of(flow)
 	if confirmed != null and StateDigest.of(confirmed) != digest:
@@ -321,9 +331,33 @@ func _start_session() -> void:
 	Log.info("game: netplay session as player %d, seed %d, delay %d, %s" % [s.local_player + 1, seed, s.delay, mode])
 
 
-func _enter_session(f: GameFlow) -> void:
-	f.progress.load_save_data(net_start.progress)
-	f.menu.start_from_boot(GameMode.VS, 1)
+## A session's flow (NetRollback.enter_session) with a session's card hooks: the game's own reads
+## find no save and its saves succeed, on both sides alike; the frames of the flow that `saves` (the
+## confirmed one) are the session's, and its saves write the host's card.
+func _enter_session(f: GameFlow, saves: bool) -> void:
+	f.card_loader = func() -> PackedByteArray: return PackedByteArray()
+	f.options.save_writer = _host_write if saves else func(_bytes: PackedByteArray) -> int: return SaveStore.CARD_DONE
+	NetRollback.enter_session(f, net_start)
+
+
+## Whether this scene plays a session as its host (not as the client, not a session log's replay).
+func _hosting() -> bool:
+	return net_start != null and _net_replay == null and Net.session != null and Net.session.is_host
+
+
+## The session's progress to the host's card (the client's, a fresh host's and a replay's write
+## nothing: ProgressCard.writes). The game is told the save succeeded whatever happens, as the other
+## side's game is: a failure is only logged.
+func _host_write(bytes: PackedByteArray) -> int:
+	if card.write(bytes) != SaveStore.CARD_DONE:
+		Log.warning("game: the session's progress could not be saved to %s" % card.store.progress_path)
+	return SaveStore.CARD_DONE
+
+
+## Whether the game saves after a step: it asked to (the auto save), or it left OPTIONS and the
+## card saves the options then (ProgressCard.saves_options).
+func _saves(requested: bool, left_options: bool, progress: GameProgress) -> bool:
+	return requested or (left_options and card.saves_options(progress))
 
 
 ## The flow the fight's view, HUD and voices are built for: the confirmed one in rollback (a fight
@@ -353,9 +387,7 @@ func _return_from_session() -> void:
 		card.load_into(flow.progress)
 	else:
 		flow.progress.load_save_data(kept)
-	flow.progress.card_read = 1
-	flow.region.loaded_mode_overlay = 0xFF
-	flow.goto_transition(GameFlow.State.MENU)
+	flow.menu.enter_with_progress()
 	_show_message(Net.end_message(), END_MESSAGE_MS)
 
 
@@ -443,7 +475,7 @@ func _parse_arguments(args: PackedStringArray) -> void:
 		elif arg.begins_with("--net-replay="):
 			_net_replay = NetLog.from_bytes(FileAccess.get_file_as_bytes(value))
 			if _net_replay == null:
-				Log.warning("game: %s is no session log" % value)
+				Log.warning("game: %s is no session log of version %d" % [value, NetLog.VERSION])
 
 
 func _new_performance(number: int) -> EnbuPerformance:
@@ -459,8 +491,6 @@ func _enbu_assets() -> EnbuAssets:
 	return enbu_assets
 
 
-## An offline game that leaves for a netplay session (Net loads the scene again): its progress, not
-## all of it saved on the card, waits in Net for the game after the session.
 ## `--bench-net`: the self-test, its numbers logged, then the game quits.
 func _run_bench() -> void:
 	set_physics_process(false)
@@ -472,10 +502,16 @@ func _run_bench() -> void:
 	get_tree().quit()
 
 
+## An offline game that leaves for a netplay session (Net loads the scene again): its progress, not
+## all of it saved on the card, waits in Net for the game after the session. A host's session that
+## ends leaves its own instead (the confirmed flow's: the host goes on with what it played); a
+## client's game takes its offline progress back.
 func _exit_tree() -> void:
 	if net_start == null and flow != null and Net.in_session():
 		Net.offline_progress = flow.progress.save_data()
 	if _rollback != null:
+		if _rollback.session.is_host:
+			Net.offline_progress = _rollback.confirmed.progress.save_data()
 		Log.info(_rollback.summary())
 		Log.info(_rollback.session.link_summary())
 		Net.keep_costs(_rollback.costs())
@@ -728,16 +764,13 @@ func _sim_step(pads: PackedInt32Array, local: bool) -> StepOutcome:
 		return null
 	# The harness's movies end on their first frame: the frame that started a blocking one finishes
 	# now, and its outputs after the movie are handled with the others.
-	outcome.replayed_movie = flow.movie_started >= 0 and _replay != null
+	outcome.replayed_movie = flow.movie_started >= 0 and (_replay != null or net_start != null)
 	if outcome.replayed_movie:
-		while flow.movie_blocking:
-			flow.movie_result = 1
-			flow.step(pads)
+		flow.finish_movie(pads)
 		flow.movie_result = 1
 	# Leaving OPTIONS saves the options (ProgressCard): the game would keep them until its next
 	# auto save.
-	outcome.save = flow.save_requested or (in_options and flow.state != GameFlow.State.OPTIONS
-		and card.saves_options(flow.progress))
+	outcome.save = _saves(flow.save_requested, in_options and flow.state != GameFlow.State.OPTIONS, flow.progress)
 	_step_usec = lerpf(_step_usec, Time.get_ticks_usec() - started, 0.05)
 	return outcome
 
@@ -790,6 +823,9 @@ func _net_tick() -> void:
 	if s.state == NetSession.State.RUNNING:
 		var skip := s.should_skip_tick()
 		_rollback.tick(_net_word(s.local_player, s.records_local()), skip)
+		var confirmed := _rollback.confirmed
+		if _saves(_rollback.save_requested, _rollback.left_options, confirmed.progress):
+			_host_write(confirmed.progress.save_data())
 		if _rollback.corrected:
 			_present_corrected()
 		if _rollback.new_frame:
@@ -862,9 +898,11 @@ func _net_replay_tick() -> void:
 
 
 ## This side's word for the session: its player's pad (every local device), or the pad script's
-## column; a tap and the focus pause as Start where the game takes one; Escape on an open pause menu.
-## The tap, the pause, an Escape and the pad script's lines are spent only on a tick whose word the
-## session records (`records`); on a stalled tick the session keeps the word it has.
+## column; a tap and the focus pause as Start where the game takes one on this side's player's pad
+## (a tap or pause for the other player's pad presses nothing: it would make this side a challenger);
+## Escape on an open pause menu. The tap, the pause, an Escape and the pad script's lines are spent
+## only on a tick whose word the session records (`records`); on a stalled tick the session keeps
+## the word it has.
 func _net_word(player: int, records: bool) -> int:
 	# Escape is a one-tick press: one during a stall waits for the next recorded word.
 	_net_escape = _net_escape or (Pads.escape_pressed and flow.pause_menu_open())
@@ -875,12 +913,11 @@ func _net_word(player: int, records: bool) -> int:
 		var scripted: Vector2i = _pad_script.pop_front()
 		word = scripted.x if player == 0 else scripted.y
 	if _tap:
-		if flow.tap_pad() >= 0:
+		if flow.tap_pad() == player:
 			word |= PadState.START
 		_tap = false
-	if _pause_owed and flow.state == GameFlow.State.FIGHT and flow.pause_pad() >= 0:
+	if _take_focus_pause() == player:
 		word |= PadState.START
-		_pause_owed = false
 	if _net_escape and flow.pause_menu_open():
 		word |= NetProtocol.ESCAPE_BIT
 	_net_escape = false
@@ -890,15 +927,26 @@ func _net_word(player: int, records: bool) -> int:
 ## A fight whose window lost focus (or went to the background) opens its pause as the human's Start
 ## would, as soon as the round state takes one; a trace replay and the pad script keep their pads.
 func _apply_focus_pause(pads: PackedInt32Array) -> void:
-	if not _pause_owed:
-		return
-	if _replay != null or not _pad_script.is_empty() or flow.state != GameFlow.State.FIGHT:
+	if _replay != null or not _pad_script.is_empty():
 		_pause_owed = false
 		return
-	var pad := flow.pause_pad()
+	var pad := _take_focus_pause()
 	if pad >= 0:
 		pads[pad] |= PadState.START
+
+
+## The pad the owed focus pause presses Start on now, −1 for none: it waits for a round state that
+## takes one and is spent then, whoever's pad it is (or outside a fight).
+func _take_focus_pause() -> int:
+	if not _pause_owed:
+		return -1
+	if flow.state != GameFlow.State.FIGHT:
 		_pause_owed = false
+		return -1
+	var pad := flow.pause_pad()
+	if pad >= 0:
+		_pause_owed = false
+	return pad
 
 
 ## `--screen`: the Theater (as its menu entry opens it), an arcade ending for player 1's costume

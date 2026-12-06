@@ -300,7 +300,7 @@ func can_step(f: int) -> bool:
 ## The pads of frame `f` (< `confirmed()`), as `advance` gives them.
 func pads(f: int) -> PackedInt32Array:
 	var words := _pair(f)
-	return _pads(words[0], words[1])
+	return pads_of(words[0], words[1])
 
 
 ## The pads the live flow steps frame `f` with (`can_step(f)`): the real words, or a prediction for
@@ -316,7 +316,7 @@ func live_pads(f: int) -> PackedInt32Array:
 		theirs = _predict(f)
 		_predicted[f] = theirs
 	var mine := _local_words[f]
-	return _pads(mine, theirs) if local_player == 0 else _pads(theirs, mine)
+	return pads_of(mine, theirs) if local_player == 0 else pads_of(theirs, mine)
 
 
 ## The earliest frame the live flow stepped with a mispredicted word since the last call; -1 if none.
@@ -334,15 +334,10 @@ func stall() -> void:
 		stalls += 1
 
 
-## The next frame to step is `f`: a later one ends the stall; an earlier one (the live flow stepped
-## again but stopped short) forgets the predictions from `f` on.
+## The next frame to step is `f` (a later one: the stall ends).
 func set_frame(f: int) -> void:
-	if f > frame:
-		_stall_since = -1
-	elif f < frame:
-		for g: int in _predicted.keys():
-			if g >= f:
-				_predicted.erase(g)
+	assert(f > frame, "netplay: the live flow's frame only moves on")
+	_stall_since = -1
 	frame = f
 
 
@@ -817,7 +812,7 @@ func _predict(f: int) -> int:
 
 
 ## Pads as `advance` gives them, from both players' words (bit 16 Escape).
-static func _pads(p1: int, p2: int) -> PackedInt32Array:
+static func pads_of(p1: int, p2: int) -> PackedInt32Array:
 	var escape := (1 if p1 & NetProtocol.ESCAPE_BIT else 0) | (2 if p2 & NetProtocol.ESCAPE_BIT else 0)
 	return PackedInt32Array([p1 & NetProtocol.PAD_MASK, p2 & NetProtocol.PAD_MASK, escape])
 

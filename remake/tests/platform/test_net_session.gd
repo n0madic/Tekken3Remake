@@ -845,7 +845,7 @@ func test_uneven_prediction_with_a_manual_delay() -> void:
 ## The live flow against the other side's words, which the test writes itself: the window's end,
 ## the prediction (the last real word, without Escape), the earliest misprediction whatever order
 ## the words come in, a new prediction from the words that came, the log at the confirmed frames,
-## a pace the other side's window allows, and a live flow that stops short.
+## and a pace the other side's window allows.
 func test_prediction_and_mispredictions() -> void:
 	var net := _rollback(LoopbackTransport.Link.new(), 8, 8, 2)
 	net.run(60)
@@ -890,12 +890,6 @@ func test_prediction_and_mispredictions() -> void:
 	net.ends[1].send_unreliable(_input(c + 4, PackedInt32Array(), words + 9))
 	host.poll(net.now)
 	expect_equal(host._malformed_run, 1, "a pace within the window is taken, one beyond it is not")
-	# A live flow that stops short forgets its predictions there: no misprediction from them.
-	host.set_frame(c + 5)
-	expect(not host.records_local(), "no new word once it stopped short of its words")
-	net.ends[1].send_unreliable(_input(c + 6, PackedInt32Array([other ^ 0x10]), c))
-	host.poll(net.now)
-	expect_equal(host.take_mismatch(), -1, "a frame not stepped since is no misprediction")
 
 
 ## Leaving out a tick for the pace drops only a new live frame: the words still go out and the

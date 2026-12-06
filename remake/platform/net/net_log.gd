@@ -6,7 +6,7 @@ extends RefCounted
 ## in the order below.
 
 const MAGIC := 0x4C4E3354                  ## "T3NL" read as a little-endian u32
-const VERSION := 3
+const VERSION := 4                         ## 4: a session starts at the main menu, EXIT ends it
 
 var protocol := NetProtocol.VERSION
 var source := ""
