@@ -327,7 +327,7 @@ The presets live in `presentation/render_quality.gd`; *Auto* picks the best one 
 
 Every entry of [game-bugs.md](research/code/game-bugs.md) is in one of three groups.
 
-**1. Not reproduced.** The remake implements the intended behaviour, always. These entries do not change balance or gameplay: they are cosmetic, latent (unreachable in normal play), undefined behaviour with no known effect, or dead code. Rows that say *Reproduced* (64, 65, 67, 82) are the exceptions: kept as in the game by decision, because the intended behaviour is not recoverable or the owner chose to keep the arcade's picture or sound.
+**1. Not reproduced.** The remake implements the intended behaviour, always. These entries do not change balance or gameplay: they are cosmetic, latent (unreachable in normal play), undefined behaviour with no known effect, or dead code. Rows that say *Reproduced* (64, 65, 67, 82, 83, 84) are the exceptions: kept as in the game by decision, because the intended behaviour is not recoverable or the owner chose to keep the arcade's picture or sound.
 
 | Entries | Kind | Remake behaviour |
 |---|---|---|
@@ -339,6 +339,7 @@ Every entry of [game-bugs.md](research/code/game-bugs.md) is in one of three gro
 | 17 | AI candidate test against a stack word that is never written | Matches nothing, as in the game. |
 | 59 | A CPU fighter without health passes uninitialised stack words as its pad input | No input; the fight harness patches it as well. |
 | 61 | A move whose stance slot `0xDC5` is empty in both banks reads the 56 bytes before the bank's rows as its stance row | No stance row: the round-end hold and the practice dummy do not hold down, and a blend towards it keeps the running move. The CPU skips a branch row whose target move is missing. |
+| 83 | The KO test of a knocked-out fighter with no move pending (the second of a double KO) reads its move row from address 0 | Reproduced by the owner's decision of 2026-12-06: which row the test means without a pending move is not recoverable. The row reads as the harness's RAM (and, as far as known, the console's): neither down nor airborne, so the fighter collapses (`MoveSystem._pending_row`); the fight trace `double_ko` checks it. |
 | 31 (stray write), 33, 34 | Writes and reads outside tables with no effect | Correct indexing. The Gon counter part of 31 is a gameplay fix (group 2). |
 | 44 | Tekken Ball spin depends on a start-up register | Mask 0: spin changes only after a touch. |
 | 45 | Stack garbage in one replay event (the point of a dust ring the replay draws) | The event stores the burned fighter's position. |
@@ -355,6 +356,7 @@ Every entry of [game-bugs.md](research/code/game-bugs.md) is in one of three gro
 | 76 | The arcade's two dead words when the wind starts on stage 11 | Their `rand` draws are reproduced, the sequence depends on them; the words themselves are not kept. |
 | 78, 79, 80, 81 | The arcade camera's blend out read before its table, an unset result and unset registers no list reaches, and its dead code | 78 is reproduced through the words the converter reads; the others are not implemented. |
 | 82 | The arcade's Eddy flip (rows 2324–2326) has no sound list, so its hits are silent unless one knocks out; the PlayStation added the strike | Reproduced by the owner's decision of 2026-11-08: the arcade build sounds as the cabinet does (the converter keeps the rows' lists as they are). |
+| 84 | The arcade's KO test of a knocked-out fighter with no move pending reads slot −1, the word before its bank type's slot table: the previous type's last slot, or for Paul's bank a row at address 0 | Reproduced by the owner's decision of 2026-12-06, as #83: the arcade build reads what the cabinet reads (`ArcadeFightContent.row_before_slots`, `ArcadeMoveSystem._pending_row`), so a fighter of Paul's bank collapses and the others stay as they are; `test_arcade_ko_lookup` checks the harness's result. No play reaches it as far as the code shows. |
 | 10–15, 22, 25, 38–40, 42, 43, 48 | Dead or unreachable code | Not implemented. Where the code hints at an unfinished feature (#10 AI strings, #22 keep-out tactic, #25 unused music), enabling it would be new behaviour, not a fix; it is out of scope. |
 
 **2. Gameplay fixes.** These change what happens in a match, in CPU behaviour or in progression. They are reproduced by default, and the **Gameplay fixes** option (off by default) switches them all to the fix suggested in the register.

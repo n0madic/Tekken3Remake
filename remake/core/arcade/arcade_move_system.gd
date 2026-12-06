@@ -40,6 +40,9 @@ const LAUNCH_SPEED_KINDS: Array[int] = [3, 5]
 const KIND_RESTART_AT_6 := 1
 
 var neutral_guard := 0                            ## 0x8021FC70: humans' neutral guard (a setting)
+## Per player: the row slot −1 reads, the word before its bank type's slot table (set with the banks,
+## ArcadeFightContent.row_before_slots).
+var before_slot_rows: Array[MoveRow] = [null, null]
 
 
 func launch_air_kind() -> int:
@@ -393,10 +396,16 @@ func _step_collapse(f: FighterState, opp: FighterState) -> void:
 	_step_against(f, opp)
 	if f.health != 0 or f.hit_clean == 0:
 		return
-	var row := fight.move_for_slot(f, f.move_slot)
+	var row := _pending_row(f)
 	if row.stance_slot == ARCADE_STAND_SLOT or row.stance_slot == ARCADE_CROUCH_SLOT \
 			or (row.state & StateBit.DOWN == 0 and row.air_first == 0):
 		_collapse(f, opp)
+
+
+## FUN_8018ED1C of the pending slot for the KO test: with no move pending (slot −1) the word before
+## the bank type's slot table (game bug #84; no play is known to reach it).
+func _pending_row(f: FighterState) -> MoveRow:
+	return before_slot_rows[f.player_index] if Fx.s16(f.move_slot) == -1 else fight.move_for_slot(f, f.move_slot)
 
 
 ## FUN_80192978.

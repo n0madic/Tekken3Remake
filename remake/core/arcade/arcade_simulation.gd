@@ -182,6 +182,8 @@ func _link_banks() -> void:
 		f.bank = content.bank(f.bank_type)
 	var c := content as ArcadeFightContent
 	fight.slots = [c.slot_rows(fight.fighters[0].bank_type), c.slot_rows(fight.fighters[1].bank_type)]
+	(moves as ArcadeMoveSystem).before_slot_rows = [c.row_before_slots(fight.fighters[0].bank_type),
+		c.row_before_slots(fight.fighters[1].bank_type)]
 
 
 ## FUN_801B5224 for each Mokujin: the moves of a random unlocked character; Down held, wooden sounds.

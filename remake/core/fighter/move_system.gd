@@ -870,7 +870,7 @@ func step(f: FighterState) -> void:
 	if f.move_row == null:
 		branch_step(f, opp)
 	if f.health == 0 and f.hit_clean != 0:
-		var next := fight.move_for_slot(f, f.move_slot)
+		var next := _pending_row(f)
 		if fight.collapse_on_ko == 0:
 			if next.stance_slot == STAND_SLOT or next.stance_slot == CROUCH_SLOT:
 				f.in_air = 1
@@ -888,6 +888,16 @@ func step(f: FighterState) -> void:
 		opp.throw_partner = f.index
 		opp.in_throw = 1
 		f.in_throw = 1
+
+
+## MoveLookup (0x8002D3CC) of the pending slot for the KO test. With no move pending (slot −1,
+## a knocked-out fighter that got no reaction: the second of a double KO, whose opponent's
+## collapse set its attack class to 1) the game reads the index word before the table, the last
+## move row's +0x34, which is 0 in every bank: the row at address 0 (game bug #83). Its stance
+## slot (0x10), state word (0x04) and air window (0x19) are 0 in the harness's RAM, as in a new
+## MoveRow; on the console 0x04 holds the BIOS word 0x275A0C80, without the down bit either.
+func _pending_row(f: FighterState) -> MoveRow:
+	return MoveRow.new() if Fx.s16(f.move_slot) == -1 else fight.move_for_slot(f, f.move_slot)
 
 
 ## The air kind of a launch: its flight lands as a launch.

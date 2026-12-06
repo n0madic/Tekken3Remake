@@ -106,6 +106,10 @@ func test_long_match() -> void:
 	_run("long_match")
 
 
+func test_double_ko() -> void:
+	_run("double_ko")
+
+
 func test_fixes_paul_law() -> void:
 	_run("fixes_paul_law")
 
@@ -168,6 +172,10 @@ func test_fixes_perfect() -> void:
 
 func test_fixes_long_match() -> void:
 	_run("fixes_long_match")
+
+
+func test_fixes_double_ko() -> void:
+	_run("fixes_double_ko")
 
 
 func test_cpu_paul_king() -> void:

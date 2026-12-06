@@ -882,6 +882,9 @@ SCENARIOS = (
     Scenario("draw", (0, 0), (0, 1), 13, seed=14, styles=("idle", "idle"), round_time=0, rounds=0),
     Scenario("perfect", (9, 13), (0, 0), 14, seed=15, styles=("random", "idle"), rounds=0),
     Scenario("long_match", (6, 12), (0, 1), 0, seed=16, round_time=4, rounds=2),
+    # A mirror match of traded hits ending in a double KO: the fighter stepped second gets no
+    # reaction and its KO test reads the move row at address 0 (game-bugs.md #83).
+    Scenario("double_ko", (0, 0), (0, 1), 0, seed=40, styles=("spam", "spam"), round_time=4, rounds=0),
 )
 # The same matches with the Gameplay fixes (remake-plan.md#original-bugs): the bots answer the
 # game state, so the pads differ from the unfixed matches after the first changed outcome.

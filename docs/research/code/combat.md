@@ -168,7 +168,7 @@ Record layout (`s16` fields):
 | `+0x26` | Push table index for hits while down |
 | `+0x28` | Push table index for guard |
 
-`MoveStep` (`0x800454E0`) applies the reaction when the fighter `gotHit`, depending on the attacker's `attackClass` (move `+0x14` bits 14–15): classes 0 and 1 always react, class 2 only when the defender is on its feet and not airborne, class 3 never (damage only). `HitSelectReaction` (`0x8002EDF8`) then picks, in order:
+`MoveStep` (`0x800454E0`) applies the reaction when the fighter `gotHit`, depending on the attacker's `attackClass` (move `+0x14` bits 14–15): class 0 always reacts, class 2 only when the defender is on its feet and not airborne, classes 1 and 3 never (`confirmed` in the harness). `MoveStep` itself sets a fighter's class to 1 after a reaction while it holds a throw state and after the KO collapse below; since `MoveStepAll` steps the fighters in the order of the frame counter's parity, in a double KO the fighter stepped second gets no reaction (fight trace `double_ko`). `HitSelectReaction` (`0x8002EDF8`) then picks, in order:
 
 1. guarded → guard slot (standing/crouching by `state & 2`), transition `0x23`;
 2. airborne (`inAir` or state bit 10) → launch, transition `0x24`, air kind from `AirReactionKind`;
@@ -176,7 +176,7 @@ Record layout (`s16` fields):
 4. counter hit → `+0x04/+0x06`, transition `0x26`;
 5. by `facingQuadrant`: 0 → `+0x00/+0x02` (transition `0x2A`), 1 → `+0x08/+0x0A` (`0x27`), 2 → `+0x10/+0x12` (`0x2B`), 3 → `+0x0C/+0x0E` (`0x28`).
 
-The reaction starts on the next move start with `entryFrame = poseFrame` and `branchKind = 1`; `hitFreeze` holds it for the attacker's freeze frames first. A KO'd fighter whose running move is a basic stance (stance slot 3 or 40) or who is standing without an air window goes to the collapse move `0xD66` (`FUN_8002DA80`).
+The reaction starts on the next move start with `entryFrame = poseFrame` and `branchKind = 1`; `hitFreeze` holds it for the attacker's freeze frames first. A KO'd fighter (health 0 after a clean hit) whose pending move (`moveSlot`, the reaction just chosen) is a basic stance (stance slot 3 or 40), or is neither down (state bit 2) nor has an air window, goes to the collapse move `0xD66` (`FighterCollapse`, `0x8002DA80`) when the mode's flag `0x800AFF5B` is set, and its `attackClass` becomes 1. With no move pending (`moveSlot` −1) the lookup reads the row at address 0 ([game-bugs.md #83](game-bugs.md#gameplay-visible)): the fighter collapses.
 
 ## Push-back
 

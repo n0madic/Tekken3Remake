@@ -18,7 +18,7 @@ All rows are **confirmed** by side-by-side reading unless the last column says o
 |---|---|---|
 | `DivmotLinkBank` 8002d068 | `FUN_8018eab4` | Once only (guard `DAT_8021f05c`); 0x1307 rows; 17 × 0xEDE slots. Reads the anim table from file address 0x22DAD08. |
 | `DivmotMergeSharedSlots` 8002d2d0 | none | `FUN_8018ec9c` only sets `DAT_8021f61c/620` = 0x8006D430 + type·0xEDE·4. |
-| `MoveLookup` 8002d3cc | `FUN_8018ed1c` | Same. |
+| `MoveLookup` 8002d3cc | `FUN_8018ed1c` | Same. Slot −1 reads the word before the type's table: the previous type's last slot, or a zero word before type 0's (game-bugs.md #84). |
 | `MoveTotalDamage` 8002d51c | `FUN_8018ee74` | Same. |
 | `MoveInSlotList` 8002d4b8 | `FUN_8018ede8` | Lists hold row numbers (end −1), compared with the row's relocated anim word. PS1: anim tags, end < 1. |
 | `FighterStartStance` 8002d570 | `FUN_8018eec8` | Masks differ (6). |
