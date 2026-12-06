@@ -16,13 +16,19 @@ extends RefCounted
 ## zeros on both sides. Every `advance` (stalled or not) sends all local frames the other side has
 ## not acknowledged.
 ##
-## Rollback (START's `rollback`, when both sides' HELLO offer a prediction): the owner keeps a
-## confirmed flow, stepped by `pads` up to `confirmed()`, and a live flow that runs up to `window`
-## frames further with `live_pads`, where the other side's missing words are predicted (its last
-## real word, without Escape). A real word that differs from the prediction the live flow used is
-## a misprediction (`take_mismatch`): the owner copies the confirmed flow into the live one and
-## steps it again. `frame` is the live flow's next frame; the log, the checkpoints and the end come
-## from the confirmed flow (`set_stepped`), as in lockstep.
+## Rollback (START's `rollback`, when the two sides' HELLO predictions lower the delay): the owner
+## keeps a confirmed flow, stepped by `pads` up to `confirmed()`, and a live flow that runs up to
+## `window` frames further with `live_pads`, where the other side's missing words are predicted
+## (its last real word, without Escape). A real word that differs from the prediction the live flow
+## used is a misprediction (`take_mismatch`): the owner copies the confirmed flow into the live one
+## and steps it again. `frame` is the live flow's next frame; the log, the checkpoints and the end
+## come from the confirmed flow (`set_stepped`), as in lockstep.
+##
+## The two sides may predict unevenly, one of them not at all (its window is 0: it steps the
+## confirmed frames alone, as in lockstep). The delay is lowered by the mean of the two windows
+## (`delay_reduction`), and the side that predicts more runs ahead of the other by half their
+## difference (`lead`, kept by the pace): it waits for the other side's words longer, its live flow
+## covering the wait, while the other gets the words it needs sooner.
 
 enum State { IDLE, CONNECTING, HANDSHAKE, STARTING, RUNNING, ENDED }
 ## Why a session ended; also the reason a BYE carries.
@@ -41,8 +47,8 @@ const SYNC_WINDOW := 60                    ## frames over which the frame advant
 const INPUT_WINDOW := 256                  ## remote frames accepted beyond the last contiguous one
 const CHECKPOINT_KEEP := 1024              ## frames of checkpoints kept for comparison
 const MAX_RTT_MS := 60000                  ## longer round trips are bogus samples
-## In rollback the delay is the measured one less the frames both sides predict, but at most this
-## many less: deeper corrections cost more than a frame of delay.
+## In rollback the delay is the measured one less the mean of the frames the two sides predict,
+## each counted up to this many: deeper corrections cost more than a frame of delay.
 const ROLLBACK_COVER := 4
 
 var state := State.IDLE
@@ -67,9 +73,15 @@ var rollback := false                      ## from STARTING on: START's choice
 ## From STARTING on: the frames past `confirmed()` the live flow may step (this side's HELLO
 ## prediction in rollback, else 0); `set_window` lowers it.
 var window := 0
-## From STARTING on, in rollback: the frames both sides predict that the measured delay was
-## lowered by (at most ROLLBACK_COVER); a window below it waits for the other side's words often.
+## From STARTING on, in rollback: this side's share of the frames the measured delay was lowered by,
+## with its lead (`cover_of`); a window below it waits for the other side's words often.
 var cover := 0
+## From STARTING on, in rollback: the frames this side runs ahead of the other (behind when
+## negative), `lead_of` the two predictions; 0 in lockstep.
+var lead := 0.0
+var stalls := 0                            ## stalls in the session (each a run of ticks without a frame)
+var stalled_ticks := 0                     ## ticks spent in them
+var skipped_ticks := 0                     ## ticks the pace left out
 var ready_sent := false                    ## `ready` was called: the owner built the session's flow
 var connected := false                     ## a peer connected and this side's HELLO went out
 
@@ -124,6 +136,28 @@ func _init(transport: NetTransport, host: bool, this_hello: NetProtocol.Hello,
 ## The delay for a measured round trip: the frames a packet takes one way at worst, plus one.
 static func auto_delay(rtt: int, jitter: int) -> int:
 	return clampi(ceili((rtt * 0.5 + jitter) / FRAME_MS) + 1, 1, NetProtocol.MAX_DELAY)
+
+
+## The frames rollback lowers the measured delay by when the two sides predict `a` and `b` frames:
+## their mean, each counted up to ROLLBACK_COVER, rounded down. A word sent `delay` frames ahead
+## reaches the other side half a round trip later; the side that waits for it longer covers the
+## rest with its window, so the two windows share the round trip that the delay no longer covers.
+static func delay_reduction(a: int, b: int) -> int:
+	return floori((mini(a, ROLLBACK_COVER) + mini(b, ROLLBACK_COVER)) / 2.0)
+
+
+## The frames a side predicting `mine` runs ahead of one predicting `theirs` (behind when negative):
+## half the difference, each counted up to ROLLBACK_COVER. Ahead by as much, it gets the other
+## side's words that much later in its own frames, the other its words that much sooner.
+static func lead_of(mine: int, theirs: int) -> float:
+	return (mini(mine, ROLLBACK_COVER) - mini(theirs, ROLLBACK_COVER)) / 2.0
+
+
+## The frames past `confirmed()` a side predicting `mine` against `theirs` steps when the words come
+## on time: its share of `delay_reduction` with its lead; never above its own window (at most
+## ROLLBACK_COVER), 0 for a side that does not predict.
+static func cover_of(mine: int, theirs: int) -> int:
+	return maxi(ceili(delay_reduction(mine, theirs) + lead_of(mine, theirs)), 0)
 
 
 func begin(now_ms: int) -> void:
@@ -275,8 +309,10 @@ func take_mismatch() -> int:
 
 ## This tick could not step for want of the other side's words: the stall's clock starts.
 func stall() -> void:
+	stalled_ticks += 1
 	if _stall_since < 0:
 		_stall_since = _now
+		stalls += 1
 
 
 ## The next frame to step is `f`: a later one ends the stall; an earlier one (the live flow stepped
@@ -322,15 +358,19 @@ func checkpoint(frame_number: int, digest: int) -> void:
 
 
 ## Whether to leave this tick out (no `advance`): true at most once per SYNC_WINDOW frames, when
-## this side ran ahead of the other by more than a frame on average, so the two clocks stay
-## together instead of one side stalling again and again.
+## this side ran ahead of the other by more than a frame beyond its `lead` on average, so the two
+## clocks keep their distance instead of one side stalling again and again. With the other side's
+## rule the frame advantage stays within a frame of the lead.
 func should_skip_tick() -> bool:
 	if state != State.RUNNING or _advantage_count < SYNC_WINDOW:
 		return false
 	var average := _advantage_sum / _advantage_count
 	_advantage_sum = 0.0
 	_advantage_count = 0
-	return average > 1.0
+	if average <= 1.0 + lead:
+		return false
+	skipped_ticks += 1
+	return true
 
 
 ## How long the session has been waiting for the other side: the current stall, or the wait for
@@ -420,7 +460,8 @@ func _enter_starting() -> void:
 	rollback = start_message.rollback
 	_window_limit = mini(hello.prediction, NetProtocol.MAX_PREDICTION) if rollback else 0
 	window = _window_limit
-	cover = _both_predict() if rollback else 0
+	cover = cover_of(hello.prediction, peer_hello.prediction) if rollback else 0
+	lead = lead_of(hello.prediction, peer_hello.prediction) if rollback else 0.0
 	_predicted.clear()
 	_mismatch = -1
 	_local_words.resize(delay)
@@ -441,11 +482,11 @@ func _send_start() -> void:
 	m.progress = config.progress
 	m.english = config.english if _common_language(config.english) else not config.english
 	_measure_rtt()
-	var both := _both_predict()
-	m.rollback = config.rollback and both > 0
+	var reduction := delay_reduction(hello.prediction, peer_hello.prediction)
+	m.rollback = config.rollback and reduction > 0
 	var measured := auto_delay(rtt_ms, jitter_ms)
 	if m.rollback:
-		measured = maxi(measured - both, 1)
+		measured = maxi(measured - reduction, 1)
 	m.delay = clampi(forced_delay, 1, NetProtocol.MAX_DELAY) if forced_delay > 0 else measured
 	var bytes := NetProtocol.encode(m)
 	if bytes.is_empty():
@@ -455,13 +496,9 @@ func _send_start() -> void:
 	delay = m.delay
 	_transport.send_reliable(bytes)
 	Log.info("netplay: start, round trip %d ms ± %d, delay %d, %s" % [rtt_ms, jitter_ms, delay,
-		"rollback (prediction %d and %d)" % [hello.prediction, peer_hello.prediction] if m.rollback else "lockstep"])
+		"rollback (prediction %d and %d, the host %+.1f frames ahead)" % [hello.prediction, peer_hello.prediction,
+		lead_of(hello.prediction, peer_hello.prediction)] if m.rollback else "lockstep"])
 	_enter_starting()
-
-
-## The frames both sides predict, at most ROLLBACK_COVER.
-func _both_predict() -> int:
-	return mini(mini(hello.prediction, peer_hello.prediction), ROLLBACK_COVER)
 
 
 func _check_ready() -> void:

@@ -42,6 +42,7 @@ var log_path := LOG_PATH                   ## where the finished session's log g
 var costs_path := NetCosts.PATH
 var lag_ms := 0                            ## `--net-lag`: the delay of what this side sends
 var lag_loss := 0.0                        ## `--net-lag`: the share of its input packets lost
+var prediction_limit := -1                 ## `--net-prediction`: the most HELLO offers (-1: no limit)
 ## The game's START template for a host: () -> NetProtocol.Start (seed, english, rules, progress).
 var host_config: Callable
 var port := 0                              ## the port hosted on or joined
@@ -80,7 +81,9 @@ func _ready() -> void:
 ## `--net-rollback=<on|off>` sets the Rollback setting for the session (never saved); `--fresh`
 ## neither reads nor writes the session costs (`costs_path`);
 ## `--net-lag=<ms>[,<loss>]` delays what this side sends and loses that share of its input
-## packets (LagTransport), so two processes on one machine see a real network.
+## packets (LagTransport), so two processes on one machine see a real network;
+## `--net-prediction=<n>` offers at most n frames of prediction in HELLO (0: none), so two such
+## processes predict unevenly as a fast machine and a slow phone do.
 func _parse_arguments(args: PackedStringArray) -> void:
 	var start := Callable()
 	for arg in args:
@@ -98,6 +101,8 @@ func _parse_arguments(args: PackedStringArray) -> void:
 			costs_path = ""
 		elif arg.begins_with("--net-rollback="):
 			Settings.session["net_rollback"] = value != "off"
+		elif arg.begins_with("--net-prediction="):
+			prediction_limit = clampi(value.to_int(), 0, NetProtocol.MAX_PREDICTION)
 		elif arg.begins_with("--net-lag="):
 			var lag := LagTransport.parse(value)
 			if lag.is_empty():
@@ -348,13 +353,17 @@ static func _digests() -> Dictionary:
 	return digests
 
 
-## HELLO's prediction: the self-test's, or less when the latest session's costs afford less.
+## HELLO's prediction: the self-test's, or less when the latest session's costs afford less (and
+## at most `--net-prediction`'s).
 func prediction() -> int:
 	var c := costs()
 	var p := c.prediction(bench)
 	if bench != null and p < bench.prediction():
 		Log.info("netplay: sessions here cost %s: the prediction is %d (the self-test's %d)" % [c.describe(), p,
 			bench.prediction()])
+	if prediction_limit >= 0 and p > prediction_limit:
+		p = prediction_limit
+		Log.info("netplay: the prediction is %d (--net-prediction)" % p)
 	return p
 
 

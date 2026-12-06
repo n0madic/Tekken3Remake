@@ -291,7 +291,8 @@ func _use_card(f: GameFlow) -> void:
 
 ## The session's flow from the host's progress, straight into VS MODE (as the main menu's choice by
 ## player 1); its digest tells the other side that both start from the same state. In rollback a
-## second flow, the confirmed one (NetRollback), starts the same way.
+## second flow, the confirmed one (NetRollback), starts the same way, on a side that predicts (one
+## whose window is 0 steps the confirmed frames alone, as in lockstep).
 func _start_session() -> void:
 	_enter_session(flow)
 	if _net_replay != null:
@@ -302,7 +303,7 @@ func _start_session() -> void:
 		return
 	var s := Net.session
 	var confirmed: GameFlow = null
-	if s.rollback:
+	if s.rollback and s.window > 0:
 		confirmed = _new_flow(flow.data)
 		_use_card(confirmed)
 		_enter_session(confirmed)
@@ -313,8 +314,11 @@ func _start_session() -> void:
 		Log.error("netplay: the two flows of one START differ; the live flow does not run ahead")
 		s.set_window(0)
 	s.ready(digest)
-	Log.info("game: netplay session as player %d, seed %d, delay %d, %s" % [s.local_player + 1, seed, s.delay,
-		"rollback (window %d)" % s.window if s.rollback else "lockstep"])
+	var mode := "lockstep"
+	if s.rollback:
+		mode = "rollback (window %d, %+.1f frames ahead)" % [s.window, s.lead] if _rollback.rollback() \
+			else "lockstep, the other side predicts (%+.1f frames ahead)" % s.lead
+	Log.info("game: netplay session as player %d, seed %d, delay %d, %s" % [s.local_player + 1, seed, s.delay, mode])
 
 
 func _enter_session(f: GameFlow) -> void:

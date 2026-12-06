@@ -150,6 +150,42 @@ func test_rollback_session_scene() -> void:
 	tree.auto_accept_quit = accept_quit
 
 
+## A host that cannot predict against a client that can: a rollback session, the client running
+## ahead and correcting for both, but the scene builds one flow and steps the confirmed frames, as
+## in lockstep.
+func test_session_scene_without_prediction() -> void:
+	var reference := imported_flow(SEED)
+	if reference == null:
+		return
+	_connect(reference.progress.save_data(), 0, 8)
+	expect(_run_until(_both_starting), "both sides start")
+	expect(_host.rollback and _host.window == 0 and _host.lead < 0.0, "a rollback session, this side predicting nothing")
+	var tree := Engine.get_main_loop() as SceneTree
+	var accept_quit := tree.auto_accept_quit
+	Net.set_physics_process(false)
+	Net.session = _host
+	var game := (load("res://app/game.gd") as GDScript).new() as Node
+	tree.root.add_child(game)
+	var rollback := game.get("_rollback") as NetRollback
+	expect(rollback != null and not rollback.rollback(), "one flow")
+	reference.progress.load_save_data(_host.start_message.progress)
+	reference.menu.start_from_boot(GameMode.VS, 1)
+	_client.ready(StateDigest.of(reference))
+	expect(_run_until(_host_running), "the session runs (%s)" % _host.end_detail)
+	for i in PLAY_TICKS:
+		_tick()
+		_client.advance(0)
+		game.call("_net_tick")
+	expect(rollback.stepped > 0, "the game stepped")
+	expect_equal([game.get("steps"), _host.frame], [rollback.stepped, rollback.stepped], "only confirmed frames")
+	expect_equal(rollback.rollbacks, 0, "nothing to correct")
+	game.free()
+	Net.session = null
+	Net.set_physics_process(true)
+	Pads.solo_player = -1
+	tree.auto_accept_quit = accept_quit
+
+
 func test_return_from_session() -> void:
 	if not require(AssetCatalog.ROOT.path_join("tables/flow.json")):
 		return
@@ -180,8 +216,9 @@ func test_return_from_session() -> void:
 	tree.auto_accept_quit = accept_quit
 
 
-## Two sessions over a link with a little latency, both beginning; `prediction` > 0: rollback.
-func _connect(progress: PackedByteArray, prediction := 0) -> void:
+## Two sessions over a link with a little latency, both beginning; `prediction` > 0: rollback. The
+## client predicts `client_prediction` frames (-1: as many as the host).
+func _connect(progress: PackedByteArray, prediction := 0, client_prediction := -1) -> void:
 	_link = LoopbackTransport.Link.new(5)
 	_link.latency_ms = 10
 	_now = 0
@@ -190,12 +227,16 @@ func _connect(progress: PackedByteArray, prediction := 0) -> void:
 	hello.source = Assets.source()
 	hello.ja_digest.fill(1)
 	hello.prediction = prediction
+	var client_hello := NetProtocol.Hello.new()
+	client_hello.source = hello.source
+	client_hello.ja_digest = hello.ja_digest
+	client_hello.prediction = prediction if client_prediction < 0 else client_prediction
 	var config := NetProtocol.Start.new()
 	config.seed = SEED
 	config.progress = progress
-	config.rollback = prediction > 0
+	config.rollback = prediction > 0 or client_prediction > 0
 	_host = NetSession.new(ends[0], true, hello, config)
-	_client = NetSession.new(ends[1], false, hello)
+	_client = NetSession.new(ends[1], false, client_hello)
 	_host.begin(0)
 	_client.begin(0)
 

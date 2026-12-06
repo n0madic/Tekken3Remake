@@ -7,7 +7,7 @@ extends RefCounted
 ## than taken for garbage. The decoders check every length and range and return null on any
 ## malformed packet; nothing of a peer's packet is trusted before it decodes.
 
-const VERSION := 3
+const VERSION := 4
 const MAGIC := 0x504E3354                  ## "T3NP" read as a little-endian u32
 const HEADER_SIZE := 7
 ## Message types.

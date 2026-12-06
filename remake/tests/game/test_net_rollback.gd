@@ -5,8 +5,8 @@ extends TestSuite
 ## in step (the session ends normally, on the same frame), their checkpoints are what the session
 ## logs give when replayed on one flow, the live flows ran ahead and were corrected without drift,
 ## and every sound and rumble of the confirmed line was presented (new frames and catch-ups,
-## CatchUpEvents). A side that cannot predict makes the session lockstep; a drift of a confirmed
-## flow is a desync, a drift of a live flow only a count.
+## CatchUpEvents). A side that cannot predict steps the confirmed frames alone while the other
+## corrects for both; a drift of a confirmed flow is a desync, a drift of a live flow only a count.
 
 const SLOW := true
 const EXIT_FRAME := 2400                ## the host starts holding Start + Select (the soft reset)
@@ -73,24 +73,30 @@ func test_vs_session_with_rollback() -> void:
 		"a live flow reached the transition screen first, and the session went on until the confirmed one did")
 
 
-## Sides that predict different depths, and one that cannot predict: lockstep.
+## Sides that predict different depths, and one that cannot predict: it steps the confirmed frames
+## alone (one flow) while the other corrects for both.
 func test_uneven_predictions() -> void:
 	for pair: PackedInt32Array in [PackedInt32Array([8, 2]), PackedInt32Array([8, 0])]:
 		var sides := _sides(_bad_link(), pair[0], pair[1])
 		if sides.is_empty():
 			return
 		_run(sides, func() -> bool: return _past(sides, SHORT_FRAMES) or _both_ended(sides), TICK_LIMIT)
-		var predicting := pair[1] > 0
-		for side: Peer in sides:
+		expect_equal([sides[0].session._window_limit, sides[1].session._window_limit], [pair[0], pair[1]],
+			"%s: each side's own prediction" % [pair])
+		expect(sides[0].rollback.rollbacks > 0, "%s: the host corrected: %d" % [pair, sides[0].rollback.rollbacks])
+		for i in 2:
+			var side := sides[i]
+			var predicting := pair[i] > 0
 			expect_equal(side.session.state, NetSession.State.RUNNING, "%s: still running (%s)" % [pair, side.session.end_detail])
-			expect_equal(side.rollback.rollback(), predicting, "%s: rollback %s" % [pair, predicting])
+			expect(side.session.rollback, "%s: a rollback session" % [pair])
+			expect_equal(side.rollback.rollback(), predicting, "%s: player %d has two flows: %s" % [pair, i + 1, predicting])
 			expect_equal(side.rollback.drifts, 0, "%s: no drift" % [pair])
-			_expect_replay(side)
-		if predicting:
-			expect_equal([sides[0].session._window_limit, sides[1].session._window_limit], [8, 2], "each side's own prediction")
-			for side: Peer in sides:
+			if predicting:
 				expect(side.session.window <= side.rollback.ceiling and side.rollback.ceiling <= side.session._window_limit,
 					"%s: the window within the ceiling, the ceiling within the prediction" % [pair])
+			else:
+				expect_equal(side.rollback.rollbacks, 0, "%s: player %d never corrects" % [pair, i + 1])
+			_expect_replay(side)
 
 
 func test_drift_of_a_confirmed_flow_ends_with_desync() -> void:
@@ -180,7 +186,7 @@ func _tick(side: Peer) -> void:
 	s.poll(_now)
 	if s.state == NetSession.State.STARTING and side.rollback == null:
 		var live := _build(s.start_message)
-		side.rollback = NetRollback.new(s, live, _build(s.start_message) if s.rollback else null)
+		side.rollback = NetRollback.new(s, live, _build(s.start_message) if s.rollback and s.window > 0 else null)
 		s.ready(StateDigest.of(live))
 	if s.state != NetSession.State.RUNNING:
 		return

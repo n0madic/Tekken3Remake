@@ -626,7 +626,7 @@ func test_rollback_over_a_bad_network() -> void:
 	_expect_lockstep(net)
 
 
-## The delay rollback chooses, and the sides that fall back to lockstep.
+## The delay rollback chooses, each side's share of it, and the sessions that stay lockstep.
 func test_rollback_start() -> void:
 	var net := _rollback(_slow_link(), 8, 2)
 	var host := net.host.session
@@ -635,25 +635,111 @@ func test_rollback_start() -> void:
 	expect_equal([host.window, client.window], [8, 2], "each side's own window")
 	var measured := NetSession.auto_delay(host.rtt_ms, host.jitter_ms)
 	expect(measured > 3, "a round trip that asks for delay: %d" % measured)
-	expect_equal(host.delay, measured - 2, "the delay less the smaller prediction")
+	expect_equal(host.delay, measured - 3, "the delay less the mean of the predictions (8 counted as 4)")
 	expect_equal(client.delay, host.delay, "one delay")
-	expect_equal([host.cover, client.cover], [2, 2], "both sides know the frames the delay counts on")
+	expect_equal([host.lead, client.lead], [1.0, -1.0], "the side that predicts more runs ahead")
+	expect_equal([host.cover, client.cover], [4, 2], "each side's share of the frames the delay counts on")
 	var deep := _rollback(_slow_link(), 8, 8)
 	expect_equal(deep.host.session.delay, maxi(NetSession.auto_delay(deep.host.session.rtt_ms, deep.host.session.jitter_ms)
 		- NetSession.ROLLBACK_COVER, 1), "at most ROLLBACK_COVER less")
 	expect_equal(deep.client.session.cover, NetSession.ROLLBACK_COVER, "a cover of at most ROLLBACK_COVER")
-	var slow := _rollback(_slow_link(), 8, 0)
-	expect(not slow.host.session.rollback and not slow.client.session.rollback, "a side without prediction: lockstep")
-	expect_equal([slow.host.session.window, slow.host.session.cover], [0, 0], "no window, no cover")
+	expect_equal([deep.host.session.lead, deep.client.session.lead], [0.0, 0.0], "even sides keep pace")
+	var one := _rollback(_slow_link(), 8, 0)
+	expect(one.host.session.rollback and one.client.session.rollback, "one side predicting is enough")
+	expect_equal([one.host.session.window, one.client.session.window], [8, 0], "the other side's window is 0")
+	expect_equal([one.host.session.cover, one.client.session.cover], [4, 0], "the predicting side covers it all")
+	expect_equal(one.host.session.delay, NetSession.auto_delay(one.host.session.rtt_ms, one.host.session.jitter_ms) - 2,
+		"half its window less")
+	var slow := _rollback(_slow_link(), 1, 0)
+	expect(not slow.host.session.rollback and not slow.client.session.rollback, "a delay no prediction lowers: lockstep")
+	expect_equal([slow.host.session.window, slow.host.session.cover, slow.host.session.lead], [0, 0, 0.0],
+		"no window, no cover, no lead")
 	expect_equal(slow.host.session.delay, NetSession.auto_delay(slow.host.session.rtt_ms, slow.host.session.jitter_ms),
 		"the whole measured delay")
 	var off := _net(_slow_link(), _hello(2, 3, "jp_rev1", 1, 8), _hello(2, 3, "jp_rev1", 1, 8), _config(false, false))
 	expect(off.run_until(off.both.bind(NetSession.State.RUNNING)), "both sides run")
 	expect(not off.host.session.rollback and not off.client.session.rollback, "the host's choice: lockstep")
-	for pair: TestNet in [net, slow, off]:
+	for pair: TestNet in [net, one, slow, off]:
 		pair.run(300)
 		expect(pair.host.frames() > 200, "frames: %d" % pair.host.frames())
 		_expect_lockstep(pair)
+
+
+## The delay's lowering, the lead and the cover for pairs of predictions.
+func test_uneven_shares() -> void:
+	# [mine, theirs, the delay's lowering, this side's lead, its cover]
+	for c: Array in [[4, 0, 2, 2.0, 4], [0, 4, 2, -2.0, 0], [4, 1, 2, 1.5, 4], [1, 4, 2, -1.5, 1], [3, 0, 1, 1.5, 3],
+			[0, 3, 1, -1.5, 0], [2, 2, 2, 0.0, 2], [8, 8, 4, 0.0, 4], [8, 0, 2, 2.0, 4], [8, 2, 3, 1.0, 4],
+			[2, 8, 3, -1.0, 2], [1, 0, 0, 0.5, 1], [0, 0, 0, 0.0, 0]]:
+		var mine := c[0] as int
+		var theirs := c[1] as int
+		expect_equal([NetSession.delay_reduction(mine, theirs), NetSession.lead_of(mine, theirs),
+			NetSession.cover_of(mine, theirs)], [c[2], c[3], c[4]], "predictions %d and %d" % [mine, theirs])
+		expect(NetSession.cover_of(mine, theirs) <= mini(mine, NetSession.ROLLBACK_COVER), "%d and %d: a cover within the window" % [mine, theirs])
+
+
+## A tick is left out when the frame advantage averages more than a frame beyond this side's lead:
+## the side ahead past lead + 1, the side behind (a negative lead) once less than |lead| − 1 behind.
+func test_pace_keeps_the_lead() -> void:
+	# [lead, average frame advantage, whether the tick is left out]
+	for c: Array in [[0.0, 0.9, false], [0.0, 1.5, true], [2.0, 2.9, false], [2.0, 3.1, true], [-2.0, -1.1, false],
+			[-2.0, -0.9, true]]:
+		var s := NetSession.new(LoopbackTransport.pair(LoopbackTransport.Link.new())[0], true, _hello())
+		s.state = NetSession.State.RUNNING
+		s.lead = c[0] as float
+		s._advantage_sum = (c[1] as float) * NetSession.SYNC_WINDOW
+		s._advantage_count = NetSession.SYNC_WINDOW
+		expect_equal(s.should_skip_tick(), c[2] as bool, "lead %.1f, advantage %.1f" % [c[0], c[1]])
+		expect_equal(s.skipped_ticks, 1 if c[2] else 0, "lead %.1f: counted" % c[0])
+
+
+## A side that predicts nothing against one that predicts 4 (a slow phone against a fast machine):
+## the delay is 2 less than lockstep's, the predicting side runs about 2 frames ahead and corrects
+## for both, the other steps the confirmed frames alone, and neither waits for words once the pace
+## has settled.
+func test_uneven_prediction() -> void:
+	var net := _rollback(_slow_link(), 4, 0)
+	var host := net.host.session
+	var client := net.client.session
+	expect_equal([host.lead, client.lead], [2.0, -2.0], "the host runs ahead")
+	net.run(600)                          # the follower falls behind by its stalls at the start
+	var stalls := PackedInt32Array([net.host.stalls, net.client.stalls])
+	var skips := PackedInt32Array([net.host.skips, net.client.skips])
+	var ahead := 0
+	for i in 600:
+		net.tick()
+		ahead += host.frame - client.frame
+	expect(ahead / 600.0 >= 1.0 and ahead / 600.0 <= 3.0, "about 2 frames ahead: %.2f" % (ahead / 600.0))
+	expect_equal(PackedInt32Array([net.host.stalls, net.client.stalls]), stalls, "no wait once settled")
+	expect_equal(PackedInt32Array([net.host.skips, net.client.skips]), skips, "no tick left out once settled")
+	expect(net.host.rollbacks > 0, "the host corrects: %d" % net.host.rollbacks)
+	expect_equal([net.client.rollbacks, net.client.ahead], [0, 0], "the client never predicts")
+	expect(_settle(net), "the confirmed streams catch up")
+	_expect_live_corrected(net.host)
+	_expect_lockstep(net)
+
+
+## A manual delay keeps the lead (the client cannot tell a manual delay from a measured one): with
+## the whole measured delay the side that predicts nothing would not wait in lockstep, yet it still
+## runs about 2 frames behind, so it shows the other side's presses that much later than lockstep
+## would, and the side ahead predicts the frames of its lead and corrects them.
+func test_uneven_prediction_with_a_manual_delay() -> void:
+	var probe := _rollback(_slow_link(), 4, 0)
+	var measured := NetSession.auto_delay(probe.host.session.rtt_ms, probe.host.session.jitter_ms)
+	var net := _rollback(_slow_link(), 4, 0, measured)
+	var host := net.host.session
+	var client := net.client.session
+	expect_equal([host.delay, host.lead, client.lead], [measured, 2.0, -2.0], "the measured delay, and the lead all the same")
+	net.run(600)
+	var stalls := net.client.stalls
+	var ahead := 0
+	for i in 600:
+		net.tick()
+		ahead += host.frame - client.frame
+	expect(ahead / 600.0 >= 1.0, "the client runs behind: %.2f" % (ahead / 600.0))
+	expect_equal(net.client.stalls, stalls, "and never waits")
+	expect(net.host.rollbacks > 0, "the host corrects: %d" % net.host.rollbacks)
+	_expect_lockstep(net)
 
 
 ## The live flow against the other side's words, which the test writes itself: the window's end,

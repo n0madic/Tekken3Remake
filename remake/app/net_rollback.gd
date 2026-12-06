@@ -162,10 +162,12 @@ func stats_line() -> String:
 func summary() -> String:
 	var steps := fight_steps
 	var copies := fight_copies
-	return "netplay: %s, %d frames, %d rollbacks (deepest %d), %d drifts, %d overruns (%d on loads); fights: %d steps avg %.2f ms p90 %.2f ms p99 %.2f ms, %d copies avg %.2f ms p99 %.2f ms" % [
-		"rollback (window %d of %d)" % [session.window, ceiling] if rollback() else "lockstep", stepped, rollbacks,
-		deepest, drifts, overruns, load_overruns, steps.count, steps.mean_ms(), steps.fraction_ms(0.9),
-		steps.fraction_ms(0.99), copies.count, copies.mean_ms(), copies.fraction_ms(0.99)]
+	var s := session
+	return "netplay: %s, %d frames, %d rollbacks (deepest %d), %d drifts, %d overruns (%d on loads), %d stalls (%d ticks), %d ticks left out; fights: %d steps avg %.2f ms p90 %.2f ms p99 %.2f ms, %d copies avg %.2f ms p99 %.2f ms" % [
+		"rollback (window %d of %d)" % [s.window, ceiling] if rollback() else "lockstep", stepped, rollbacks,
+		deepest, drifts, overruns, load_overruns, s.stalls, s.stalled_ticks, s.skipped_ticks, steps.count,
+		steps.mean_ms(), steps.fraction_ms(0.9), steps.fraction_ms(0.99), copies.count, copies.mean_ms(),
+		copies.fraction_ms(0.99)]
 
 
 ## This session's costs for the next HELLO: the mean step and copy of its fight frames, each when
