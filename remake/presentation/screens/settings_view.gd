@@ -265,7 +265,12 @@ func _input(event: InputEvent) -> void:
 	if not visible:
 		return
 	var key_event := event as InputEventKey
-	if key_event != null and key_event.pressed and not key_event.echo:
+	# A key field takes a repeat-only press too: Windows can report a fresh press as an echo
+	# after the same virtual key's key-up (the numpad with NumLock off, two keyboards, injected
+	# keys), and the field would otherwise never see it. Only when the poll does not see the key:
+	# the held Cross/Start key that opened the field repeats while it waits and must not bind.
+	if key_event != null and key_event.pressed and (not key_event.echo or (listening >= 0 and editing < 0 \
+			and not Input.is_physical_key_pressed(key_event.physical_keycode))):
 		var key := key_event.physical_keycode
 		if editing >= 0:
 			# The text box takes the other keys; Esc cancels it, Tab confirms it and changes the tab.

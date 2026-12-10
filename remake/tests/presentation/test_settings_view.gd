@@ -16,6 +16,14 @@ func _view(window: Vector2, tab: int) -> SettingsView:
 	return view
 
 
+static func _key(code: Key, pressed: bool, echo: bool) -> InputEventKey:
+	var key := InputEventKey.new()
+	key.physical_keycode = code
+	key.pressed = pressed
+	key.echo = echo
+	return key
+
+
 func _check(window: Vector2, columns: int) -> void:
 	for tab in SettingsView.TABS.size():
 		var view := _view(window, tab)
@@ -218,10 +226,39 @@ func test_key_field_takes_the_next_key() -> void:
 	view._input(key)
 	expect_equal(Settings.bound_key(1, PadState.TRIANGLE), KEY_N, "the next key bound")
 	expect_equal(view.listening, -1, "done")
+	view.listening = field
+	key.echo = true
+	key.physical_keycode = KEY_M
+	view._input(key)
+	expect_equal(Settings.bound_key(1, PadState.TRIANGLE), KEY_M, "a repeat-only key binds too")
+	expect_equal(view.listening, -1, "done")
 	view.handle(PadState.CROSS)
 	expect_equal(view.listening, -1, "buttons held from the binding wait for their release")
 	Settings.set_value(GameSettings.KEY_BINDINGS, saved)
 	Pads.layouts = layouts
+	Settings._dirty = false
+	view.free()
+
+
+## A held Cross/Start key that opened a field repeats while it waits: that repeat must not bind.
+func test_held_confirm_key_is_not_bound() -> void:
+	var saved: Variant = Settings.values[GameSettings.KEY_BINDINGS]
+	Settings.reset_key_bindings()
+	var view := _view(Vector2(1280, 720), SettingsView.CONTROLS)
+	view.visible = true
+	view._suppress = false
+	var field := SettingsView.field_of(1, PadState.TRIANGLE)
+	view.cursor = field
+	Input.parse_input_event(_key(KEY_F, true, false))
+	Input.flush_buffered_events()
+	view.handle(PadState.CROSS)
+	expect_equal(view.listening, field, "Cross: waiting for a key")
+	view._input(_key(KEY_F, true, true))
+	expect_equal(Settings.bound_key(1, PadState.TRIANGLE), KEY_I, "the held confirm key is not bound")
+	expect_equal(view.listening, field, "still waiting")
+	Input.parse_input_event(_key(KEY_F, false, false))
+	Input.flush_buffered_events()
+	Settings.set_value(GameSettings.KEY_BINDINGS, saved)
 	Settings._dirty = false
 	view.free()
 

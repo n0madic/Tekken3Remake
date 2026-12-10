@@ -84,6 +84,8 @@ var devices := PackedInt32Array([NO_DEVICE, NO_DEVICE])
 ## The keyboard layouts in use (key → pad bit), the left one first.
 var layouts: Array[Dictionary] = [(DEFAULT_LAYOUTS[0] as Dictionary).duplicate(), (DEFAULT_LAYOUTS[1] as Dictionary).duplicate()]
 var keyboard_seen := false         ## a key was pressed this session (a keyboard is attached)
+var _event_held: Dictionary = {}   ## key → true: a key-down the poll missed (a repeat reported
+                                   ## after its key-up), held until the key's release
 var held := PackedInt32Array([0, 0])
 var pressed := PackedInt32Array([0, 0])
 var rumble := Rumble.new()
@@ -112,6 +114,50 @@ func _ready() -> void:
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 
 
+## Key releases and repeats reach the event log here first; `_unhandled_input` runs for the rest.
+func _input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key == null:
+		return
+	if not key.is_pressed():
+		_event_held.erase(key.physical_keycode)
+		return
+	if not key.is_echo():
+		_event_held.erase(key.physical_keycode)
+		return
+	_echo_press(key)
+
+
+## A key-down the system reports as a repeat whose real press never reached the poll (Windows can
+## do this after a key-up): the key is down for the system, so keep it until its release. The
+## poll alone drops it, and the fight then sees neither the direction nor the button. A repeat
+## with no key-up after it stays held until its next release or a focus loss; the game never
+## marks releases as handled, so only the OS can produce that.
+func _echo_press(key: InputEventKey) -> void:
+	_echo_press_if_missed(key, _physical_key_down(key.physical_keycode))
+
+
+## The guard is separate so a test can say whether the poll already sees the key.
+func _echo_press_if_missed(key: InputEventKey, physical_down: bool) -> void:
+	var code := key.physical_keycode
+	if code == KEY_NONE or physical_down or _event_key_held(code):
+		return
+	_event_held[code] = true
+	_key_event(key)
+
+
+## Whether the physical poll (not the event log) sees a key down. `KEY_SPECIAL` is not a
+## modifier: for a letter, `key | KEY_SPECIAL` is another real key (Space ↔ F5, T ↔
+## MediaPlay, W ↔ MediaNext), so only the key itself counts.
+func _physical_key_down(key: Key) -> bool:
+	return Input.is_physical_key_pressed(key)
+
+
+## Whether a key-down came in the event log and its release has not.
+func _event_key_held(key: Key) -> bool:
+	return _event_held.has(key)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	var motion := event as InputEventJoypadMotion
 	if motion != null:
@@ -119,18 +165,27 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if not event.is_pressed() or event.is_echo():
 		return
+	var key := event as InputEventKey
+	if key != null:
+		_key_event(key)
+		return
 	var device := NO_DEVICE
-	if event is InputEventKey:
-		keyboard_seen = true
-		var key := (event as InputEventKey).physical_keycode
-		for layout in layouts.size():
-			if layouts[layout].has(key):
-				device = KEYBOARDS[layout] as int
-				break
-	elif event is InputEventJoypadButton:
+	if event is InputEventJoypadButton:
 		device = (event as InputEventJoypadButton).device
 	if device != NO_DEVICE and not device in devices:
 		assign(device)
+
+
+## A bound key's press: the device joins on it.
+func _key_event(event: InputEventKey) -> void:
+	keyboard_seen = true
+	var key := event.physical_keycode
+	for layout in layouts.size():
+		if layouts[layout].has(key):
+			var device: int = KEYBOARDS[layout] as int
+			if not device in devices:
+				assign(device)
+			break
 
 
 func _physics_process(_delta: float) -> void:
@@ -138,7 +193,7 @@ func _physics_process(_delta: float) -> void:
 		var rules: Vector2i = escape_rules.call()
 		escape_buttons = rules.x
 		escape_player = rules.y
-	var escape := escape_latch(Input.is_physical_key_pressed(ESCAPE_KEY) or _back_frames > 0)
+	var escape := escape_latch(_event_key_held(ESCAPE_KEY) or _physical_key_down(ESCAPE_KEY) or _back_frames > 0)
 	_back_frames = maxi(0, _back_frames - 1)
 	var words := PackedInt32Array([read_device(devices[0]), read_device(devices[1])])
 	if solo_player >= 0:
@@ -159,6 +214,8 @@ func _physics_process(_delta: float) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		back()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_event_held.clear()
 
 
 ## Presses Escape as the system's Back does.
@@ -222,7 +279,8 @@ func read_device(device: int) -> int:
 	if device == KEYBOARD or device == KEYBOARD_2:
 		var layout: Dictionary = layouts[KEYBOARDS.find(device)]
 		for key: Key in layout:
-			if Input.is_physical_key_pressed(key) and not is_alt_enter(key, Input.is_physical_key_pressed(KEY_ALT)):
+			var down := _event_key_held(key) or _physical_key_down(key)
+			if down and not is_alt_enter(key, _event_key_held(KEY_ALT) or _physical_key_down(KEY_ALT)):
 				var key_bit: int = layout[key]
 				bits |= key_bit
 		return bits
