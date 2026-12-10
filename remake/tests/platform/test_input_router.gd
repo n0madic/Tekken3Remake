@@ -63,6 +63,19 @@ func test_two_keyboard_layouts_are_two_players() -> void:
 	router.free()
 
 
+## The physical event of a numpad key carries KEY_SPECIAL while the saved name parses without it
+## (or the other way around): the layout match must accept both.
+func test_numpad_layout_keys_match_the_physical_event() -> void:
+	var router := InputRouter.new()
+	router.layouts[0] = {KEY_KP_5 & ~KEY_SPECIAL: PadState.TRIANGLE}
+	var press := InputEventKey.new()
+	press.physical_keycode = KEY_KP_5
+	press.pressed = true
+	router._unhandled_input(press)
+	expect_equal(router.devices[0], InputRouter.KEYBOARD, "the numpad binding joins the left layout")
+	router.free()
+
+
 func test_rebound_layouts_pick_the_device() -> void:
 	var router := InputRouter.new()
 	router.layouts[1] = {KEY_A: PadState.LEFT}

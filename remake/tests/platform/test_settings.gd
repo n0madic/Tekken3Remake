@@ -53,6 +53,14 @@ func test_key_bindings_sanitized() -> void:
 	expect_equal(GameSettings.sanitized_bindings("junk"), defaults, "not a dictionary")
 
 
+## The numpad keys carry KEY_SPECIAL; it is not a modifier, so a layout may bind them. Treating it
+## as a modifier dropped every numpad binding to KEY_NONE (the button never reached the pad word).
+func test_numpad_keys_are_bindable() -> void:
+	expect(GameSettings.key_of("Kp 5") != KEY_NONE, "the numpad's special bit is not a modifier")
+	expect(GameSettings.key_of("S") != KEY_NONE, "a plain letter")
+	expect(GameSettings.key_of("Shift+S") == KEY_NONE, "a modified key is not a layout key")
+
+
 func test_bind_key_swaps() -> void:
 	var saved: Variant = Settings.values[GameSettings.KEY_BINDINGS]
 	var layouts := Pads.layouts.duplicate()

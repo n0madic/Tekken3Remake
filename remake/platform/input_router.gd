@@ -123,8 +123,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		keyboard_seen = true
 		var key := (event as InputEventKey).physical_keycode
+		var bare := key & ~KEY_SPECIAL
 		for layout in layouts.size():
-			if layouts[layout].has(key):
+			var keys: Dictionary = layouts[layout]
+			if keys.has(key) or keys.has(bare) or keys.has(key | KEY_SPECIAL):
 				device = KEYBOARDS[layout] as int
 				break
 	elif event is InputEventJoypadButton:
@@ -222,7 +224,9 @@ func read_device(device: int) -> int:
 	if device == KEYBOARD or device == KEYBOARD_2:
 		var layout: Dictionary = layouts[KEYBOARDS.find(device)]
 		for key: Key in layout:
-			if Input.is_physical_key_pressed(key) and not is_alt_enter(key, Input.is_physical_key_pressed(KEY_ALT)):
+			var down := Input.is_physical_key_pressed(key) or Input.is_physical_key_pressed(key | KEY_SPECIAL) \
+				or Input.is_physical_key_pressed(key & ~KEY_SPECIAL)
+			if down and not is_alt_enter(key, Input.is_physical_key_pressed(KEY_ALT)):
 				var key_bit: int = layout[key]
 				bits |= key_bit
 		return bits

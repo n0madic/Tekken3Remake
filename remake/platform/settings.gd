@@ -198,7 +198,7 @@ static func key_of(name: Variant) -> Key:
 	if not name is String or (name as String).is_empty():
 		return KEY_NONE
 	var key := OS.find_keycode_from_string(name as String)
-	if key & KEY_MODIFIER_MASK or key in InputRouter.RESERVED_KEYS:
+	if key & (KEY_MODIFIER_MASK & ~KEY_SPECIAL) or key in InputRouter.RESERVED_KEYS:
 		return KEY_NONE
 	return key
 
