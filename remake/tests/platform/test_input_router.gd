@@ -63,6 +63,77 @@ func test_two_keyboard_layouts_are_two_players() -> void:
 	router.free()
 
 
+## Windows can report a key-down as a repeat after its key-up; the physical poll then never sees
+## the key, and the fight loses the direction or the button of the same frame (Kp 5 dropped while
+## D and S formed d/f). The event log keeps it until the release.
+func test_repeated_key_down_the_poll_missed_still_presses() -> void:
+	var router := InputRouter.new()
+	router.layouts[0] = {KEY_D: PadState.RIGHT, KEY_S: PadState.DOWN, KEY_KP_5: PadState.TRIANGLE}
+	var d := InputEventKey.new()
+	d.physical_keycode = KEY_D
+	d.pressed = true
+	d.echo = true
+	router._input(d)
+	expect_equal(router.read_device(InputRouter.KEYBOARD), PadState.RIGHT, "D held though the poll missed its press")
+	var s := InputEventKey.new()
+	s.physical_keycode = KEY_S
+	s.pressed = true
+	s.echo = true
+	router._input(s)
+	var five := InputEventKey.new()
+	five.physical_keycode = KEY_KP_5
+	five.pressed = true
+	five.echo = true
+	router._input(five)
+	expect_equal(router.read_device(InputRouter.KEYBOARD),
+		PadState.RIGHT | PadState.DOWN | PadState.TRIANGLE, "Kp 5 on the same frame as d")
+	var release := InputEventKey.new()
+	release.physical_keycode = KEY_KP_5
+	release.pressed = false
+	router._input(release)
+	expect_equal(router.read_device(InputRouter.KEYBOARD), PadState.RIGHT | PadState.DOWN,
+		"the key-up clears it")
+	router._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	expect_equal(router.read_device(InputRouter.KEYBOARD), 0, "focus loss drops the repeats")
+	router.free()
+
+
+## An echo of a key the poll already sees is not added: the poll has it anyway, and the set
+## would outlive the physical key.
+func test_echo_of_a_key_the_poll_sees_is_not_added() -> void:
+	var router := InputRouter.new()
+	router.layouts[0] = {KEY_D: PadState.RIGHT}
+	var d := InputEventKey.new()
+	d.physical_keycode = KEY_D
+	d.pressed = true
+	d.echo = true
+	router._echo_press_if_missed(d, true)
+	expect_equal(router.read_device(InputRouter.KEYBOARD), 0, "the poll already sees it")
+	router.free()
+
+
+## `KEY_SPECIAL` is not a modifier: F5, Volume Down and Play/Pause are keys of their own, not
+## Space, L and T on a layout (the old three-form check pressed Start, L2 and Triangle).
+func test_special_keys_press_nothing() -> void:
+	var router := InputRouter.new()
+	for code: Key in [KEY_F5, KEY_VOLUMEDOWN, KEY_MEDIAPLAY]:
+		var down := InputEventKey.new()
+		down.physical_keycode = code
+		down.pressed = true
+		Input.parse_input_event(down)
+		Input.flush_buffered_events()
+		expect_equal(router.read_device(InputRouter.KEYBOARD), 0,
+			"%s: left layout" % OS.get_keycode_string(code))
+		expect_equal(router.read_device(InputRouter.KEYBOARD_2), 0,
+			"%s: right layout" % OS.get_keycode_string(code))
+		var up := InputEventKey.new()
+		up.physical_keycode = code
+		up.pressed = false
+		Input.parse_input_event(up)
+		Input.flush_buffered_events()
+	router.free()
+
+
 func test_rebound_layouts_pick_the_device() -> void:
 	var router := InputRouter.new()
 	router.layouts[1] = {KEY_A: PadState.LEFT}
