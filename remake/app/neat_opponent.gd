@@ -99,13 +99,15 @@ func pad(f: FightState) -> int:
 	return _word
 
 func observe(f: FightState) -> void:
-	if not _active or f.rounds_played != _old_round or f.fight_clock <= _old_clock or f.replay_playing != 0:
+	if not _active or f.rounds_played != _old_round or f.replay_playing != 0:
 		return
-	frames += 1
 	var me := f.fighters[1]
 	var enemy := f.fighters[0]
 	var dealt := maxf(0.0, _old_enemy - _health(enemy))
 	var taken := maxf(0.0, _old_health - _health(me))
+	if f.fight_clock <= _old_clock and dealt == 0.0 and taken == 0.0:
+		return
+	frames += 1
 	score += dealt * 100.0 - taken * 75.0
 	if dealt > 0.0:
 		if frames - _last_hit <= 45:
@@ -141,11 +143,11 @@ func finish(f: FightState) -> void:
 	if persistent:
 		_save()
 	Log.info("NEAT: fitness %.2f, generation %d, next genome %d/%d, difficulty %.2f" %
-		[fitness, engine.generation, engine.cursor + 1, engine.SIZE, difficulty])
+		[fitness, engine.generation, engine.cursor + 1, Population.SIZE, difficulty])
 
 func status() -> String:
 	return "NEAT %s | gen %d | genome %d/%d | fitness %.1f | difficulty %.0f%%" % [
-		"training" if training else "play", engine.generation, engine.cursor + 1, engine.SIZE, score, difficulty * 100.0]
+		"training" if training else "play", engine.generation, engine.cursor + 1, Population.SIZE, score, difficulty * 100.0]
 
 func _read(path: String) -> bool:
 	if not FileAccess.file_exists(path):
