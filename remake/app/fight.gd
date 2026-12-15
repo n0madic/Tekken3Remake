@@ -41,6 +41,8 @@ var _start_now := false
 var autoplay := false
 var quit_after_match := false
 var _bot := BotPads.new(0)
+const NeatOpponent = preload("res://app/neat_opponent.gd")
+var _neat: NeatOpponent
 
 
 func _ready() -> void:
@@ -104,6 +106,15 @@ func _parse_arguments() -> void:
 			_start_now = true
 		elif arg == "--quit-after-match":
 			quit_after_match = true
+	if "--neat" in args or "--neat-train" in args:
+		var training := "--neat-train" in args
+		var neat_seed := options.seed if options.seed >= 0 else Time.get_ticks_usec() & 0x7FFFFFFF
+		_neat = NeatOpponent.new(training, neat_seed, not "--neat-fresh" in args)
+		autoplay = training
+		_start_now = true
+		stats.visible = true
+		if training:
+			setup_screen.round_time = 2
 	# A costume the character does not have becomes its nearest one, as on the set-up screen.
 	for p in 2:
 		setup_screen.costumes[p] = setup_screen.valid_costume(setup_screen.chars[p], setup_screen.costumes[p], 1)
@@ -120,6 +131,11 @@ func _start_fight() -> void:
 	_bot = BotPads.new(s.seed)
 	Log.info("fight: characters %s, costumes %s, stage %d, seed %d" % [s.chars, s.costumes, s.stage, s.seed])
 	var rules := RuleSet.with_gameplay_fixes() if setup_screen.gameplay_fixes else RuleSet.original()
+	if _neat != null:
+		if _neat.training:
+			s.cpu[0] = 1
+			s.round_time = 2
+		_neat.begin_match()
 	sim = FightSimulation.new(content, s, rules)
 	var models: Array[CharacterModel] = []
 	var slots := PackedInt32Array()
@@ -199,7 +215,12 @@ func _physics_process(_delta: float) -> void:
 ## tick (the screenshot frame).
 func _step() -> bool:
 	var started := Time.get_ticks_usec()
-	sim.step(_bot.next() if autoplay else PackedInt32Array([Pads.held[0], Pads.held[1]]))
+	if _neat != null:
+		var player := 0 if _neat.training else Pads.held[0]
+		sim.step(PackedInt32Array([player, _neat.pad(sim.fight)]))
+		_neat.observe(sim.fight)
+	else:
+		sim.step(_bot.next() if autoplay else PackedInt32Array([Pads.held[0], Pads.held[1]]))
 	_step_usec = lerpf(_step_usec, Time.get_ticks_usec() - started, 0.05)
 	steps += 1
 	view.apply(sim)
@@ -217,6 +238,8 @@ func _step() -> bool:
 	if sim.exit_requested:
 		_end_fight()
 	elif sim.finished:
+		if _neat != null:
+			_neat.finish(sim.fight)
 		_over_left = RESULT_HOLD
 		state = State.OVER
 		if quit_after_match:
@@ -232,6 +255,8 @@ func _rumble() -> void:
 func _process(_delta: float) -> void:
 	if stats.visible:
 		stats.text = "%s  step %d  %.0f µs" % [options.render_stats(get_viewport()), steps, _step_usec]
+		if _neat != null:
+			stats.text += "\n" + _neat.status()
 	if view != null and state != State.SETUP:
 		var window := get_viewport().get_visible_rect().size
 		view.interpolate(options.weight(Engine.get_physics_interpolation_fraction()), window)
