@@ -1,22 +1,22 @@
-# Tekken 3 NEAT (experimental, offline PlayStation VS)
+# Tekken 3 NEAT (experimental, offline PlayStation Arcade and VS)
 
 The optional NEAT mod uses the existing fight simulator. Original modes, arcade-only conversion,
-netplay and the original CPU are not replaced. The mod changes only the separate `--fight` VS scene.
+netplay and the original CPU are not replaced. The mod is enabled only by explicit NEAT launch options, including the real PlayStation Arcade mode.
 No game data or trained population is included.
 
 ## Windows installation
 
 Download or clone the complete [main branch](https://github.com/MattKoRn/Tekken3Remake/tree/main),
-extract it to a permanent folder, and double-click `Setup.bat`. The installer checks Python,
+extract it to a permanent folder, put your own PlayStation disc image under your Windows Documents folder in `Tekken3`, and double-click `Setup.bat`. The installer checks Python,
 creates a local virtual environment, installs the converter dependencies, checks Godot 4.7,
-tries to install missing dependencies via Windows Package Manager (winget), and prompts for
-your own PlayStation disc image. FFmpeg is attempted but the converter can fall back for
-uncompressed media. CHD and arcade ROM conversion still require manual setup per the root README.
+tries to install missing dependencies via Windows Package Manager (winget), and automatically searches the Windows Documents/Tekken3 folder (including subfolders and redirected Documents) for your PlayStation disc image. CUE sheets take priority over raw tracks; then CHD/ISO and BIN/ECM. Known Tekken 3 names and Rev.1 filenames are preferred. The converter verifies the selected disc; unsupported or missing images produce an actionable error. FFmpeg is attempted but the converter can fall back for
+uncompressed media. CHD requires chdman on PATH. Extract compressed archives first; a MAME arcade-only ZIP cannot run this PlayStation-specific mod.
 If winget does not supply Godot 4.7, provide the path to a standard Godot 4.7 executable.
-The installer converts the disc, imports the Godot project, and creates three desktop shortcuts:
+The installer converts the disc, imports the Godot project, and creates four desktop shortcuts, then launches autonomous Arcade:
 
 - Tekken 3 Remake: the original game.
-- Tekken 3 NEAT: human player 1 versus the NEAT champion, adaptive difficulty.
+- Tekken 3 NEAT: autonomous Arcade runs with random fighters and adaptive original COM.
+- Tekken 3 NEAT Champion Challenge: human player 1 versus the NEAT champion, adaptive difficulty.
 - Tekken 3 NEAT Training: original CPU on player 1 versus the evolving population on player 2,
   automatically starting the next match. Close the window to stop.
 
@@ -29,6 +29,18 @@ It does not automatically download updates; pull main or extract a new source co
 ## Manual launch
 
 After the normal conversion and import:
+
+```sh
+godot --path remake -- --neat-arcade
+```
+
+### Autonomous Arcade
+
+The NEAT network controls player 1 through the actual Arcade menu, character select and ten-stage ladder. Each new run selects a random fighter from the unlocked roster (all available in this isolated training session), avoiding the previous pick where possible. One fighter stays for the whole run. It continues twice per lost stage, then allows Game Over and starts a new run. The original ladder chooses opponents and retains its Ogre/True Ogre sequence. It skips non-combat screens where normal Start is accepted. The original memory card is not read or written; the NEAT population and curriculum are saved independently.
+
+The original COM's difficulty group (0–2) and level (0–9) are set before round initialization based on a persistent curriculum and a small later-stage bonus. The curriculum starts low, or uses a bounded estimate from an existing champion's fitness, then rises with recent wins and falls with losses. Each completed match evaluates the current genome and advances the population; no extra evaluation is counted for Ogre's transformation. The checkpoint remains compatible with older VS populations. Scores across characters, stages and COM difficulties are not directly comparable; balanced evaluation is future work. Close the window to stop. Do not run concurrent NEAT sessions; they share a checkpoint.
+
+### Original VS training and champion challenge
 
 ```sh
 godot --path remake -- --fight --neat-train
