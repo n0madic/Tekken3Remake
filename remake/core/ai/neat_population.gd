@@ -218,13 +218,13 @@ func snapshot() -> Dictionary:
 
 ## Checkpoint is local trusted data; reject unsupported shape before replacing state.
 func restore(data: Dictionary) -> bool:
-	for key in ["population", "champion", "champion_score", "generation", "cursor", "marks",
+	for key: String in ["population", "champion", "champion_score", "generation", "cursor", "marks",
 			"splits", "ranks", "next_node", "next_mark", "seed", "rng_state"]:
 		if not data.has(key):
 			return false
 	if not data["population"] is Array or not data["champion"] is Dictionary:
 		return false
-	for key in ["marks", "splits", "ranks"]:
+	for key: String in ["marks", "splits", "ranks"]:
 		if not data[key] is Dictionary:
 			return false
 	var saved: Array = data["population"] as Array
