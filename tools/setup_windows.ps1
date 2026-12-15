@@ -88,17 +88,42 @@ try {
         try { Install-Package 'Gyan.FFmpeg' } catch { Write-Warning 'FFmpeg unavailable; converter can use fallback formats for uncompressed source media.' }
     }
 
-    Write-Host 'Select your own Tekken 3 PlayStation disc image (.cue preferred).'
-    Write-Host 'A fresh conversion also updates existing assets to the current converter version.'
-    Add-Type -AssemblyName System.Windows.Forms
-    $dialog = New-Object System.Windows.Forms.OpenFileDialog
-    $dialog.Title = 'Select your own Tekken 3 disc image'
-    $dialog.Filter = 'PlayStation disc images (*.cue;*.bin;*.ecm;*.iso)|*.cue;*.bin;*.ecm;*.iso'
-    $dialog.CheckFileExists = $true
-    $choice = $dialog.ShowDialog()
-    $image = $dialog.FileName
-    $dialog.Dispose()
-    if ($choice -ne [System.Windows.Forms.DialogResult]::OK) { throw 'No game image selected; setup cancelled.' }
+    # Use the Windows known-folder API, including redirected/OneDrive Documents.
+    $documents = [Environment]::GetFolderPath('MyDocuments')
+    $romFolder = Join-Path $documents 'Tekken3'
+    Write-Host "Looking for your Tekken 3 PlayStation image in $romFolder"
+    if (-not (Test-Path -LiteralPath $romFolder -PathType Container)) {
+        New-Item -ItemType Directory -Path $romFolder -Force | Out-Null
+        throw "Put your own Tekken 3 PlayStation image (.cue preferred, with its tracks) in $romFolder and run Setup.bat again."
+    }
+    $images = @(Get-ChildItem -LiteralPath $romFolder -Recurse -File |
+        Where-Object { $_.Extension -in @('.cue','.iso','.bin','.ecm','.chd') })
+    # A cue sheet represents a whole disc, unlike the individual .bin audio/data tracks.
+    $cues = @($images | Where-Object { $_.Extension -eq '.cue' })
+    $standalone = @($images | Where-Object { $_.Extension -in @('.chd','.iso') })
+    if ($cues.Count -gt 0) { $images = $cues }
+    elseif ($standalone.Count -gt 0) { $images = $standalone }
+    if ($images.Count -eq 0) {
+        throw "No supported PlayStation disc found in $romFolder. Extract ZIP/7z archives first. MAME arcade-only ROM sets cannot be used by the PlayStation NEAT Arcade mode."
+    }
+    # Prefer filenames identifying Tekken 3, then the supported Japan Rev.1 / USA releases.
+    # The converter validates the real disc contents; filenames alone are not validation.
+    $named = @($images | Where-Object { $_.BaseName -match '(?i)tekken[ _.-]*3|SLPS[ _.-]*(91202|01300)|SLUS[ _.-]*00402' })
+    if ($named.Count -gt 0) { $images = $named }
+    $images = @($images | Sort-Object @{Expression={
+        if ($_.BaseName -match '(?i)rev[ ._-]*1|91202') { 0 }
+        elseif ($_.BaseName -match '(?i)usa|00402') { 1 }
+        else { 2 }
+    }}, FullName)
+    $image = $images[0].FullName
+    if ($images.Count -gt 1) {
+        Write-Host "Found $($images.Count) candidate images; using $image"
+    } else {
+        Write-Host "Detected: $image"
+    }
+    if ([IO.Path]::GetExtension($image) -eq '.chd' -and -not (Get-Command chdman.exe -ErrorAction SilentlyContinue)) {
+        throw 'CHD conversion requires chdman from MAME on PATH. Install it or use a CUE/BIN image.'
+    }
     & $venvPython (Join-Path $root 'tools\remake_import\convert.py') --image $image
     if ($LASTEXITCODE -ne 0) { throw 'Game data conversion failed. Check disc format and dependencies.' }
 
@@ -114,7 +139,8 @@ try {
     $shell = New-Object -ComObject WScript.Shell
     $links = @(
         @{ Name = 'Tekken 3 Remake'; Args = '' },
-        @{ Name = 'Tekken 3 NEAT'; Args = '-- --fight --neat' },
+        @{ Name = 'Tekken 3 NEAT'; Args = '-- --neat-arcade' },
+        @{ Name = 'Tekken 3 NEAT Champion Challenge'; Args = '-- --fight --neat' },
         @{ Name = 'Tekken 3 NEAT Training'; Args = '-- --fight --neat-train' }
     )
     foreach ($link in $links) {
@@ -125,8 +151,8 @@ try {
         $shortcut.IconLocation = $godot + ',0'
         $shortcut.Save()
     }
-    Write-Host 'Setup complete. Use the three Tekken desktop shortcuts.'
-    Write-Host 'Run Training to evolve a population before challenging its champion.'
+    Write-Host 'Setup complete. Starting autonomous NEAT Arcade...'
+    Start-Process -FilePath $godot -ArgumentList @('--path', ('"' + $project + '"'), '--', '--neat-arcade') -WorkingDirectory $project
     exit 0
 } catch {
     Write-Host ("SETUP FAILED: " + $_.Exception.Message) -ForegroundColor Red
