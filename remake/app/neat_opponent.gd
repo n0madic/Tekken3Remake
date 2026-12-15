@@ -11,6 +11,11 @@ const ACTIONS := [0, 1, 2, PadState.DOWN, PadState.UP, PadState.SQUARE,
 
 var engine: Population
 var training := false
+var side := 1
+var arcade_training := false
+var arcade_difficulty := 0.15
+var arcade_skill := 0.5
+var arcade_matches := 0
 var persistent := true
 var difficulty := 0.5
 var skill := 0.5
@@ -52,7 +57,7 @@ static func _health(f: FighterState) -> float:
 	return clampf(float(f.health) / float(maxi(1, f.health_max)), 0.0, 1.0)
 
 static func _combat(f: FightState) -> bool:
-	return f.round_state == RoundState.FIGHT and f.pause_shown == 0 and f.replay_playing == 0 and f.freeze == 0 and f.no_damage == 0
+	return f.round_state == RoundState.FIGHT and f.pause_shown == 0 and f.paused_player == 0 and f.replay_playing == 0 and f.freeze == 0 and f.no_damage == 0
 
 func pad(f: FightState) -> int:
 	_active = _combat(f)
@@ -60,8 +65,8 @@ func pad(f: FightState) -> int:
 		_decision_left = 0
 		_last_word = 0
 		return 0
-	var self_f := f.fighters[1]
-	var enemy := f.fighters[0]
+	var self_f := f.fighters[side]
+	var enemy := f.fighters[1 - side]
 	_old_health = _health(self_f)
 	_old_enemy = _health(enemy)
 	_old_dist = f.fighter_distance
@@ -101,8 +106,8 @@ func pad(f: FightState) -> int:
 func observe(f: FightState) -> void:
 	if not _active or f.rounds_played != _old_round or f.replay_playing != 0:
 		return
-	var me := f.fighters[1]
-	var enemy := f.fighters[0]
+	var me := f.fighters[side]
+	var enemy := f.fighters[1 - side]
 	var dealt := maxf(0.0, _old_enemy - _health(enemy))
 	var taken := maxf(0.0, _old_health - _health(me))
 	if f.fight_clock <= _old_clock and dealt == 0.0 and taken == 0.0:
@@ -129,13 +134,18 @@ func finish(f: FightState) -> void:
 	if frames == 0 or f.match_result == 0:
 		return
 	var result := f.match_result
-	var fitness := score + 35.0 * float(f.fighters[1].round_wins - f.fighters[0].round_wins)
-	if result == 2:
+	var fitness := score + 35.0 * float(f.fighters[side].round_wins - f.fighters[1 - side].round_wins)
+	if result == side + 1:
 		fitness += 100.0
-	elif result == 1:
+	elif result == 2 - side:
 		fitness -= 60.0
 	if training:
 		engine.record(fitness)
+		if arcade_training:
+			var won := 1.0 if result == side + 1 else (0.5 if result == 3 else 0.0)
+			arcade_skill = lerpf(arcade_skill, won, 0.18)
+			arcade_difficulty = clampf(arcade_difficulty + clampf((arcade_skill - 0.5) * 0.12, -0.05, 0.05), 0.0, 1.0)
+			arcade_matches += 1
 	else:
 		var player_result := 1.0 if result == 1 else (0.0 if result == 2 else 0.5)
 		skill = lerpf(skill, player_result, 0.2)
@@ -146,6 +156,8 @@ func finish(f: FightState) -> void:
 		[fitness, engine.generation, engine.cursor + 1, Population.SIZE, difficulty])
 
 func status() -> String:
+	if arcade_training:
+		return "NEAT Arcade | gen %d | genome %d/%d | fitness %.1f | COM %d%% | matches %d" % [engine.generation, engine.cursor + 1, Population.SIZE, score, arcade_difficulty * 100.0, arcade_matches]
 	return "NEAT %s | gen %d | genome %d/%d | fitness %.1f | difficulty %.0f%%" % [
 		"training" if training else "play", engine.generation, engine.cursor + 1, Population.SIZE, score, difficulty * 100.0]
 
@@ -165,6 +177,9 @@ func _read(path: String) -> bool:
 		return false
 	difficulty = clampf(float(data.get("difficulty", 0.5)), 0.0, 1.0)
 	skill = clampf(float(data.get("skill", 0.5)), 0.0, 1.0)
+	arcade_difficulty = clampf(float(data.get("arcade_difficulty", 0.15)), 0.0, 1.0)
+	arcade_skill = clampf(float(data.get("arcade_skill", 0.5)), 0.0, 1.0)
+	arcade_matches = maxi(0, int(data.get("arcade_matches", 0)))
 	_rng.state = int(data.get("play_rng", _rng.state))
 	return true
 
@@ -183,7 +198,8 @@ func _save() -> void:
 		Log.warning("NEAT: could not open checkpoint")
 		return
 	file.store_var({"version": VERSION, "engine": engine.snapshot(), "difficulty": difficulty,
-		"skill": skill, "play_rng": _rng.state}, false)
+		"skill": skill, "play_rng": _rng.state, "arcade_difficulty": arcade_difficulty,
+		"arcade_skill": arcade_skill, "arcade_matches": arcade_matches}, false)
 	file.flush()
 	var err := file.get_error()
 	file.close()
