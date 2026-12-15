@@ -23,6 +23,7 @@
 /remake/app/*.translation
 
 # Python
+/.venv/
 __pycache__/
 *.pyc
 .pytest_cache/
