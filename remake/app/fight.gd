@@ -109,7 +109,7 @@ func _parse_arguments() -> void:
 	if "--neat" in args or "--neat-train" in args:
 		var training := "--neat-train" in args
 		var neat_seed := options.seed if options.seed >= 0 else Time.get_ticks_usec() & 0x7FFFFFFF
-		_neat = NeatOpponent.new(training, neat_seed, not "--neat-fresh" in args)
+		_neat = NeatOpponent.new(training, neat_seed, not ("--neat-fresh" in args))
 		autoplay = training
 		_start_now = true
 		stats.visible = true
@@ -128,6 +128,9 @@ func _start_fight() -> void:
 	s.rounds = setup_screen.rounds - 1
 	s.round_time = setup_screen.round_time
 	s.seed = options.seed if options.seed >= 0 else Time.get_ticks_usec() & 0x7FFFFFFF
+	if _neat != null and _neat.training and options.seed < 0:
+		# All genomes in one generation face the same original-CPU seed.
+		s.seed = (int(_neat.engine.rng.seed) + _neat.engine.generation) & 0x7FFFFFFF
 	_bot = BotPads.new(s.seed)
 	Log.info("fight: characters %s, costumes %s, stage %d, seed %d" % [s.chars, s.costumes, s.stage, s.seed])
 	var rules := RuleSet.with_gameplay_fixes() if setup_screen.gameplay_fixes else RuleSet.original()
