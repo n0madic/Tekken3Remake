@@ -7,7 +7,7 @@ const OUTPUTS := 13
 const FIRST_HIDDEN := INPUTS + OUTPUTS
 const SIZE := 24
 const MAX_EDGES := 256
-const THRESHOLD := 2.8
+const THRESHOLD := 1.4
 
 var rng := RandomNumberGenerator.new()
 var generation := 0
@@ -45,7 +45,7 @@ func _nodes(edges: Dictionary) -> Array[int]:
 	for n in FIRST_HIDDEN:
 		nodes.append(n)
 	for item: Array in edges.values():
-		for n in [int(item[0]), int(item[1])]:
+		for n: int in [int(item[0]), int(item[1])]:
 			if not nodes.has(n):
 				nodes.append(n)
 	nodes.sort_custom(func(a: int, b: int) -> bool:
