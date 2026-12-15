@@ -106,6 +106,10 @@ try {
     $process = Start-Process -FilePath $godot -ArgumentList @('--headless','--path',('"' + $project + '"'),'--editor','--import') -WorkingDirectory $root -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "Godot import failed ($($process.ExitCode))." }
 
+    Write-Host 'Running the NEAT engine smoke test...'
+    $test = Start-Process -FilePath $godot -ArgumentList @('--headless','--path',('"' + $project + '"'),'--script','res://tests/neat_smoke.gd') -WorkingDirectory $root -Wait -PassThru
+    if ($test.ExitCode -ne 0) { throw "NEAT smoke test failed ($($test.ExitCode)); shortcuts were not updated." }
+
     $desktop = [Environment]::GetFolderPath('DesktopDirectory')
     $shell = New-Object -ComObject WScript.Shell
     $links = @(
