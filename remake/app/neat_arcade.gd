@@ -42,11 +42,15 @@ func _choose_cell(g: GameFlow) -> int:
 		cells = alternate
 	return -1 if cells.is_empty() else cells[rng.randi_range(0, cells.size() - 1)]
 
+static func com_parameters(difficulty: float, stage: int) -> Vector2i:
+	var d := clampf(difficulty, 0.0, 1.0)
+	return Vector2i(mini(2, floori(d * 3.0)), clampi(roundi(d * 7.0) + clampi(stage / 3, 0, 2), 0, 9))
+
 func _apply_com(g: GameFlow) -> void:
 	# The real CPU tables have difficulty groups 0..2 and levels 0..9.
-	# Later ladder stages retain a modest advantage, but never exceed valid tables.
-	_group = mini(2, floori(agent.arcade_difficulty * 3.0))
-	_level = clampi(roundi(agent.arcade_difficulty * 7.0) + mini(2, g.region.fight_index / 3), 0, 9)
+	var params := com_parameters(agent.arcade_difficulty, g.region.fight_index)
+	_group = params.x
+	_level = params.y
 	g.fight.ai_difficulty = _group
 	g.fight.ai_level = _level
 
@@ -54,7 +58,7 @@ func pads(g: GameFlow, physical: PackedInt32Array) -> PackedInt32Array:
 	_pulse_frame += 1
 	_was_fight = false
 	# Human intervention can pause/resume an active match; never let player 2 join.
-	if g.pause_menu_open() or g.fight.paused_player != 0:
+	if g.state == GameFlow.State.FIGHT and g.sub == MatchFlow.Sub.FIGHT and (g.pause_menu_open() or g.fight.paused_player != 0):
 		return PackedInt32Array([physical[0], 0])
 	var word := 0
 	match g.state:
@@ -134,7 +138,7 @@ func after_step(g: GameFlow, prior_sub: int, prior_state: int) -> void:
 		if ended and g.fight.match_result != 0:
 			agent.finish(g.fight)
 			_live = false
-		elif g.state != GameFlow.State.FIGHT:
+		elif g.state != GameFlow.State.FIGHT or g.sub == MatchFlow.Sub.EXIT:
 			_live = false
 	if prior_state == GameFlow.State.FIGHT and prior_sub == MatchFlow.Sub.CONTINUE and g.state == GameFlow.State.FIGHT and g.sub == MatchFlow.Sub.NEXT_FIGHT:
 		_retries += 1
