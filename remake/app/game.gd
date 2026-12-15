@@ -118,6 +118,10 @@ var fresh := false
 var unlock_all := false
 var replay_name := ""
 var dev_screen := ""
+const NeatArcade = preload("res://app/neat_arcade.gd")
+var _neat_arcade: NeatArcade
+var _neat_arcade_requested := false
+var _neat_arcade_persistent := true
 var _replay: Object                        ## the flow trace a replay reads its pads from
 var replay_frames := -1                    ## the replay's steps played (−1: all)
 var _fight_loads := -1
@@ -168,6 +172,14 @@ func _ready() -> void:
 		net_start = Net.session.start_message
 	elif _net_replay != null:
 		net_start = _net_replay_start()
+	if _neat_arcade_requested and net_start == null and replay_name.is_empty() and _pad_script.is_empty() and dev_screen.is_empty():
+		# Keep automated play out of the user's original progress/memory card.
+		fresh = true
+		unlock_all = true
+		skip_movies = true
+		options.stats = true
+		var neat_seed := seed if seed >= 0 else Time.get_ticks_usec() & 0x7FFFFFFF
+		_neat_arcade = NeatArcade.new(neat_seed, _neat_arcade_persistent)
 	Net.host_config = _net_config
 	get_tree().auto_accept_quit = false
 	add_child(audio)
@@ -456,6 +468,8 @@ func _map_blocks() -> void:
 func _parse_arguments(args: PackedStringArray) -> void:
 	options = DevOptions.parse(args)
 	seed = options.seed
+	_neat_arcade_requested = "--neat-arcade" in args and not OS.has_feature("web")
+	_neat_arcade_persistent = not ("--neat-fresh" in args)
 	for arg in args:
 		var value := arg.get_slice("=", 1)
 		if arg == "--no-movies":
@@ -675,6 +689,8 @@ func _physics_process(_delta: float) -> void:
 	_stepped = false
 	for i in options.speed:
 		var pads := _pads()
+		if _neat_arcade != null and not settings_view.visible:
+			pads = _neat_arcade.pads(flow, pads)
 		steps += 1
 		if settings_view.visible:
 			settings_view.handle(pads[0] | pads[1])
@@ -769,7 +785,11 @@ func _sim_step(pads: PackedInt32Array, local: bool) -> StepOutcome:
 		_open_dev_screen()
 	var started := Time.get_ticks_usec()
 	var in_options := flow.state == GameFlow.State.OPTIONS
+	var prior_state := int(flow.state)
+	var prior_sub := flow.sub
 	flow.step(pads)
+	if _neat_arcade != null and local:
+		_neat_arcade.after_step(flow, prior_sub, prior_state)
 	_stepped = true
 	if flow.quit_requested:
 		# A session log's replay ends there itself (_net_replay_frame).
@@ -1219,6 +1239,8 @@ func _process(_delta: float) -> void:
 			flow.sub, steps, _step_usec]
 		if _rollback != null:
 			stats.text += "  " + _rollback.stats_line()
+		if _neat_arcade != null:
+			stats.text += "\n" + _neat_arcade.status()
 	var window := get_viewport().get_visible_rect().size
 	# A tick that did not step (the settings open, a wait) leaves the game on its last step:
 	# interpolating would swing the poses back and forth between the last two.
