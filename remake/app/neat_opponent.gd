@@ -143,9 +143,7 @@ func finish(f: FightState) -> void:
 		engine.record(fitness)
 		if arcade_training:
 			var won := 1.0 if result == side + 1 else (0.5 if result == 3 else 0.0)
-			arcade_skill = lerpf(arcade_skill, won, 0.18)
-			arcade_difficulty = clampf(arcade_difficulty + clampf((arcade_skill - 0.5) * 0.12, -0.05, 0.05), 0.0, 1.0)
-			arcade_matches += 1
+			record_arcade_result(won)
 	else:
 		var player_result := 1.0 if result == 1 else (0.0 if result == 2 else 0.5)
 		skill = lerpf(skill, player_result, 0.2)
@@ -154,6 +152,11 @@ func finish(f: FightState) -> void:
 		_save()
 	Log.info("NEAT: fitness %.2f, generation %d, next genome %d/%d, difficulty %.2f" %
 		[fitness, engine.generation, engine.cursor + 1, Population.SIZE, difficulty])
+
+func record_arcade_result(won: float) -> void:
+	arcade_skill = lerpf(arcade_skill, clampf(won, 0.0, 1.0), 0.18)
+	arcade_difficulty = clampf(arcade_difficulty + clampf((arcade_skill - 0.5) * 0.12, -0.05, 0.05), 0.0, 1.0)
+	arcade_matches += 1
 
 func status() -> String:
 	if arcade_training:
