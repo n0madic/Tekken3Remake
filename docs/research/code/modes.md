@@ -282,7 +282,7 @@ A charged hit starts the hitter's glow once per player and size (effect type 15,
 | 7 | Point scored: 5 frames, then 6. |
 | 6 | 16-frame reset, then 1 (the ball reappears above the centre, sound `0x4CE9`). |
 
-**Floor.** When the ball comes down to `y = −0x180` inside `|x| ≤ 0x2800`: inside the neutral zone it bounces (vertical velocity halved and reversed, spin halved); elsewhere the player on whose half it landed loses 30 health (`−0x1E0000` in 16.16), that side's power is reset and the point ends (state 7). A ball lying still for 600 frames is reset.
+**Floor.** When the ball comes down to `y = −0x180` inside `|x| ≤ 0x2800`: inside the neutral zone it bounces (vertical velocity halved and reversed, spin halved); elsewhere the player on whose half it landed loses 30 health (`−0x1E0000` in 16.16), that side's power is reset and the point ends (state 7). The loser's index + 1 goes to `0x800B6B4C` (0 while a fighter is in a throw, `0x800958C4`; Yoshimitsu's unblockable writes his own when it ends the point), and that frame `MoveStep` knocks the fighter off its feet as a juggle with no hit, by the reaction record its last hit left ([game bug #85](game-bugs.md#gameplay-visible)). A ball lying still for 600 frames is reset.
 
 **Touches.** Each frame the ball is tested against both fighters' attack segments (`FUN_80048030`) and bodies (`FUN_800481AC`):
 

@@ -205,7 +205,12 @@ var trans_bit7 := 0             ## +0x19C
 var trans_bit6 := 0             ## +0x19E
 var move_slot := 0              ## +0x1A0
 var move_row: MoveRow           ## +0x1A4 pending move
-var reaction := PackedInt32Array()   ## +0x1A8 the reaction record (21 s16), or a throw-victim entry
+## +0x1A8 the reaction record (21 s16), or a throw-victim entry. Only a hit sets the pointer and
+## nothing clears it, so until the record's first hit since the game started it is null and a read
+## gets the record at address 0 (game bug #85: Tekken Ball's knock-down launches by its push
+## angle): low RAM, zero in the harness (the word read, 0x1C, lies in the PlayStation kernel's
+## reserved 0x10–0x3F, presumably zero on the console too).
+var reaction := PackedInt32Array()
 var reaction_throw_slot := -1   ## +0x1A8 for 0x1xxx reactions: the throw victim's move slot
 
 # ---- shapes, velocities, health
@@ -306,6 +311,7 @@ func _init() -> void:
 	in_history.resize(60)
 	in_pressed_hist.resize(60)
 	cmd_buffer.resize(10)
+	reaction.resize(FightTables.REACTION_WORDS)   # the null pointer's record: zeros
 
 
 ## FUN_80036440: selects a costume slot (and the costume key and character it belongs to).
