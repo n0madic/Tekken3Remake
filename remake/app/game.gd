@@ -31,8 +31,9 @@ extends GameShell
 ## Command line (after `--`): `--screenshot=<path>` saves the frame after `--frames=<n>` steps
 ## and quits; `--speed=<n>` runs n steps per physics tick; `--seed=<n>` fixes the random
 ## generators; `--no-movies` plays as a build without movies does; `--stats` shows the frame
-## and step timings (F3 toggles them); `--fresh` ignores the save file; `--unlock` opens every character,
-## costume and mode for the session without saving that; `--texture-pack=<name or folder>` uses an
+## and step timings (F3 toggles them); `--fresh` ignores the save file; `--unlock` turns the setting
+## Unlock all on for the session (every character, costume and mode open, never saved: ProgressCard),
+## the saved setting unchanged; `--texture-pack=<name or folder>` uses an
 ## installed texture pack or a pack's folder for the session (the setting unchanged), `--graphics=<preset>`
 ## a graphics preset for the session. For development `--replay=<scenario>`
 ## plays a flow trace's pads (`--replay-frames=<n>`: its first n steps), `--pads=<file>` a pad
@@ -115,7 +116,6 @@ var movies: Dictionary = {}
 var seed := -1
 var skip_movies := false
 var fresh := false
-var unlock_all := false
 var replay_name := ""
 var dev_screen := ""
 var _replay: Object                        ## the flow trace a replay reads its pads from
@@ -249,7 +249,7 @@ func _load() -> void:
 	card.reads = own_card
 	card.writes = own_card
 	card.auto_save_default = own_card
-	card.unlock_all = unlock_all and (net_start == null or _hosting())
+	card.unlock_all = _unlock_wanted()
 	card.defaults = flow.progress.save_data()
 	card.select(Settings.number("memory_card"))
 	_use_card(flow)
@@ -351,6 +351,12 @@ func _hosting() -> bool:
 	return net_start != null and _net_replay == null and Net.session != null and Net.session.is_host
 
 
+## Whether this game's card opens everything (Unlock all, ProgressCard): offline or as a session's
+## host (whose START carries the progress); never in a trace replay, which plays the trace's progress.
+func _unlock_wanted() -> bool:
+	return Settings.flag("unlock_all") and _replay == null and (net_start == null or _hosting())
+
+
 ## The session's progress to the host's card (the client's, a fresh host's and a replay's write
 ## nothing: ProgressCard.writes). The game is told the save succeeded whatever happens, as the other
 ## side's game is: a failure is only logged.
@@ -387,7 +393,7 @@ func _net_replay_start() -> NetProtocol.Start:
 ## After a session: this side's own progress again (as the offline game left it, unsaved changes
 ## included; else the memory card's), at the main menu (through the transition screen, as a memory
 ## card switch goes), with the reason the session ended. The card is read either way: its save
-## decides what leaving OPTIONS and `--unlock` write (ProgressCard).
+## decides what leaving OPTIONS and Unlock all write (ProgressCard).
 func _return_from_session() -> void:
 	var kept := Net.take_offline_progress()
 	if kept.is_empty():
@@ -463,7 +469,7 @@ func _parse_arguments(args: PackedStringArray) -> void:
 		elif arg == "--fresh":
 			fresh = true
 		elif arg == "--unlock":
-			unlock_all = true
+			Settings.session["unlock_all"] = true
 		elif arg.begins_with("--texture-pack="):
 			TexturePacks.use_for_session(value)
 		elif arg.begins_with("--screen="):
@@ -631,9 +637,22 @@ func _on_settings_closed() -> void:
 	_tap = false
 	_release_pads = true
 	_show_touch()
-	# A session keeps its card (SettingsView.SESSION_FIXED).
-	if net_start == null and Settings.number("memory_card") != card.card:
+	# A session keeps its card and its progress (SettingsView.SESSION_FIXED).
+	if net_start != null:
+		return
+	if Settings.number("memory_card") != card.card:
+		card.unlock_all = _unlock_wanted()
 		_switch_card()
+	elif _unlock_wanted() != card.unlock_all:
+		_set_unlock_all()
+
+
+## Unlock all turned on or off: the progress in memory opens or takes the card's unlock state back,
+## and the main menu opens again through the transition screen (its entries follow the progress:
+## Tekken Ball and Theater).
+func _set_unlock_all() -> void:
+	card.set_unlock_all(_unlock_wanted(), flow.progress)
+	flow.goto_transition(GameFlow.State.MENU)
 
 
 ## Another memory card: its progress replaces the one in memory (a card with no save starts fresh),

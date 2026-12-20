@@ -1,6 +1,7 @@
 extends TestSuite
 ## The memory cards: two save files, AUTO SAVE on for a fresh card, the options saved on leaving
-## OPTIONS while auto save is (or was) on, and a replay's card never written.
+## OPTIONS while auto save is (or was) on, a replay's card never written, and Unlock all (`--unlock`)
+## opening everything in memory only, at the start or turned on and off over the main menu.
 
 ## One file pair per test: the runners may run the tests at the same time.
 const PATH := "user://test_card_%s_%d.json"
@@ -170,3 +171,84 @@ func test_unlock_keeps_what_the_card_had_unlocked() -> void:
 	expect_equal(p.ball_new, 2)
 	expect_equal(p.cleared, 0x3, "the real clears too")
 	_remove("unlock_kept")
+
+
+## Unlock all turned on over the main menu and off again: the progress in memory opens, then takes
+## the card's unlock state back at once (before the transition screen's auto save can write it),
+## the rest of the progress as it was.
+func test_unlock_turned_on_and_off() -> void:
+	var c := _locked_card("unlock_toggle")
+	_remove("unlock_toggle")
+	var p := GameProgress.new(GameProgress.SIZE)
+	c.fresh_progress(p)
+	p.unlocked = 0x7FF
+	p.ball_new = 2
+	p.cleared = 0x3
+	c.write(p.save_data())
+	c.load_into(p)
+	c.set_unlock_all(true, p)
+	expect(c.unlock_all, "on")
+	expect_equal(p.unlocked, ProgressRules.ALL_CHARACTERS, "every character opens in memory")
+	expect_equal(p.cleared2, ProgressRules.SECOND_CLEARS, "and the movies' clears")
+	p.difficulty = 3
+	p.set_stat(0, 0, 7)
+	c.set_unlock_all(false, p)
+	expect(not c.unlock_all, "off")
+	expect_equal(p.unlocked, 0x7FF, "the card's characters come back at once")
+	expect_equal(p.start_costumes, 0x2, "its Start costumes")
+	expect_equal(p.ball_new, 2, "its Tekken Ball")
+	expect_equal(p.theater_new, 0, "its Theater")
+	expect_equal(p.cleared, 0x3, "its clears")
+	expect_equal(p.cleared2, 0)
+	expect_equal(p.unlock_class, 0)
+	expect_equal(p.difficulty, 3, "the rest of the progress stays")
+	expect_equal(p.stat(0, 0), 7, "the statistics too")
+	c.write(p.save_data())
+	var q := GameProgress.new(GameProgress.SIZE)
+	_locked_card("unlock_toggle").load_into(q)
+	expect_equal(q.unlocked, 0x7FF, "nothing opened was saved")
+	expect_equal(q.cleared, 0x3)
+	expect_equal(q.difficulty, 3, "what changed was")
+	_remove("unlock_toggle")
+
+
+## A save while Unlock all is on keeps the card's unlock state, and turning it off after reads the same.
+func test_unlock_saved_then_turned_off() -> void:
+	var c := _locked_card("unlock_save_off")
+	_remove("unlock_save_off")
+	var p := GameProgress.new(GameProgress.SIZE)
+	c.load_into(p)
+	c.set_unlock_all(true, p)
+	p.difficulty = 4
+	expect_equal(c.write(p.save_data()), SaveStore.CARD_DONE)
+	c.set_unlock_all(false, p)
+	expect_equal(p.unlocked, 0x3FF, "the defaults' characters")
+	expect_equal(p.ball_new, 0, "no Tekken Ball")
+	expect_equal(p.cleared, 0)
+	var q := GameProgress.new(GameProgress.SIZE)
+	_locked_card("unlock_save_off").load_into(q)
+	expect_equal(q.unlocked, 0x3FF, "the save has the defaults' characters")
+	expect_equal(q.theater_new, 0, "no Theater")
+	expect_equal(q.unlock_class, 0)
+	expect_equal(q.difficulty, 4, "and the rest of the progress")
+	_remove("unlock_save_off")
+
+
+## Unlocks earned but not saved yet (auto save off) when Unlock all is turned on are what its saves
+## keep and what turning it off brings back; turning it on twice changes nothing.
+func test_unlock_keeps_unsaved_unlocks() -> void:
+	var c := _locked_card("unlock_unsaved")
+	_remove("unlock_unsaved")
+	var p := GameProgress.new(GameProgress.SIZE)
+	c.load_into(p)
+	p.unlocked = 0xFFF
+	c.set_unlock_all(true, p)
+	c.set_unlock_all(true, p)
+	expect_equal(p.unlocked, ProgressRules.ALL_CHARACTERS)
+	c.write(p.save_data())
+	var q := GameProgress.new(GameProgress.SIZE)
+	_locked_card("unlock_unsaved").load_into(q)
+	expect_equal(q.unlocked, 0xFFF, "the save has the unlocks earned")
+	c.set_unlock_all(false, p)
+	expect_equal(p.unlocked, 0xFFF, "and turning it off brings them back")
+	_remove("unlock_unsaved")

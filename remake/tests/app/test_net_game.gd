@@ -210,8 +210,8 @@ func test_settings_in_a_session() -> void:
 
 	var fixes := _row("gameplay_fixes")
 	var before := Settings.flag("gameplay_fixes")
-	expect(SettingsView.fixed(fixes) and SettingsView.fixed(_row("memory_card")),
-		"the session fixes the Gameplay fixes and the card")
+	expect(SettingsView.fixed(fixes) and SettingsView.fixed(_row("memory_card")) and SettingsView.fixed(_row("unlock_all")),
+		"the session fixes the Gameplay fixes, the card and Unlock all")
 	expect(not SettingsView.fixed(_row("volume_music")), "not the volumes")
 	view.call("_change", fixes, 1)
 	expect_equal(Settings.flag("gameplay_fixes"), before, "a fixed setting stands")

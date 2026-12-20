@@ -12,6 +12,8 @@ SETTINGS_TAB_GAME,General,一般
 SETTINGS_TAB_CONTROLS,Controls,操作
 SETTING_GAMEPLAY_FIXES,Gameplay fixes,ゲームプレイ修正
 SETTINGS_FIXES_HELP,"Fixes the original's bugs that change matches, the CPU's behaviour and the unlock pace. Takes effect from the next match.","対戦、CPUの動き、隠し要素の出現ペースに影響する原作のバグを修正します。次の対戦から有効です。"
+SETTING_UNLOCK_ALL,Unlock all,すべて解放
+SETTINGS_UNLOCK_HELP,"Opens every character, Start costume, mode and Theater movie, as the command line's --unlock does. The save keeps its own unlocks: what is earned while this is on is not saved, and turning it off brings the save's back. Takes effect when the settings close.","すべてのキャラクター、STARTコスチューム、モード、シアターのムービーを解放します（コマンドラインの --unlock と同じ）。セーブデータには元の解放状況が残ります：オンの間に解放したものは保存されず、オフにするとセーブデータの状態に戻ります。設定を閉じると有効になります。"
 SETTING_GAME_TEXTS,Game texts,ゲームのテキスト
 SETTINGS_TEXTS_HELP,"English shows the North American release's wording everywhere it has one: menus, practice, records, Tekken Force, the Theater, the staff roll, the move lists and the rules page. The game plays the same either way.","英語は北米版の表記を使います：メニュー、プラクティス、記録、鉄拳フォース、シアター、スタッフロール、技表、ルール画面。ゲーム内容は同じです。"
 SETTINGS_TEXTS_MISSING,"Names, move lists and pictures need the USA disc converted (tools/remake_import/convert.py --usa-image).","名前・技表・画像には北米版ディスクの変換が必要です（tools/remake_import/convert.py --usa-image）。"

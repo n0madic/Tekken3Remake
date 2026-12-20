@@ -51,13 +51,16 @@ func test_options_pictures_follow_the_pack() -> void:
 
 func test_tap_does_not_outlive_the_settings() -> void:
 	var saved_card: Variant = Settings.values.get("memory_card")
+	var saved_unlock: Variant = Settings.values.get("unlock_all")
 	Settings.values["memory_card"] = 1          # the same card: closing does not switch it
+	Settings.values["unlock_all"] = false       # nor opens its progress
 	var game := (load("res://app/game.gd") as GDScript).new() as Node
 	game.set("_tap", true)
 	game.call("_on_settings_closed")
 	expect_equal(game.get("_tap"), false, "the tap is dropped as the settings close")
 	game.free()
 	Settings.values["memory_card"] = saved_card
+	Settings.values["unlock_all"] = saved_unlock
 
 
 func _remove(path: String) -> void:

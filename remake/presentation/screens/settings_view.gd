@@ -28,8 +28,8 @@ extends Control
 signal closed
 
 const ROWS := [
-	["SETTINGS_GAME", ""], ["gameplay_fixes", "SETTINGS_FIXES_HELP"], ["game_texts", "SETTINGS_TEXTS_HELP"],
-	["language", "SETTINGS_LANGUAGE_HELP"], ["memory_card", "SETTINGS_CARD_HELP"],
+	["SETTINGS_GAME", ""], ["gameplay_fixes", "SETTINGS_FIXES_HELP"], ["unlock_all", "SETTINGS_UNLOCK_HELP"],
+	["game_texts", "SETTINGS_TEXTS_HELP"], ["language", "SETTINGS_LANGUAGE_HELP"], ["memory_card", "SETTINGS_CARD_HELP"],
 	["SETTINGS_SOUND", ""], ["volume_music", ""], ["volume_sfx", ""], ["volume_voices", ""], ["volume_system", ""],
 	["SETTINGS_DISPLAY", ""], ["fullscreen", "SETTINGS_FULLSCREEN_HELP"],
 	["graphics", "SETTINGS_GRAPHICS_HELP"], ["texture_filter", "SETTINGS_FILTER_HELP"],
@@ -71,10 +71,10 @@ const NET_ACTIONS := ["net_host", "net_join", "net_leave"]
 const NET_FIELDS := {"net_address": 253, "net_port": 5}
 const NET_PREFIX := "net_"
 const NET_LEAVE := "net_leave"
-## Settings a netplay session does not change: the host's START gives the Gameplay fixes and the
-## game texts, the host's card saves, and a texture pack takes too long to load while the other
-## side waits.
-const SESSION_FIXED := ["gameplay_fixes", "game_texts", "memory_card", "texture_pack"]
+## Settings a netplay session does not change: the host's START gives the Gameplay fixes, the
+## game texts and the progress (opened or not by Unlock all), the host's card saves, and a texture
+## pack takes too long to load while the other side waits.
+const SESSION_FIXED := ["gameplay_fixes", "unlock_all", "game_texts", "memory_card", "texture_pack"]
 ## The characters a gamepad's Up / Down go through in a text box.
 const ADDRESS_CHARS := "0123456789.:abcdefghijklmnopqrstuvwxyz-"
 const PORT_CHARS := "0123456789"

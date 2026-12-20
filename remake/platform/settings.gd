@@ -1,7 +1,7 @@
 class_name GameSettings
 extends Node
 ## The remake's own settings (autoload `Settings`, remake-plan.md#save-data-and-settings): the
-## Gameplay fixes, the game texts' language (English: the USA release's), the graphics preset and its options, the texture pack, audio
+## Gameplay fixes, Unlock all (ProgressCard.unlock_all), the game texts' language (English: the USA release's), the graphics preset and its options, the texture pack, audio
 ## volumes, the arcade build's operator settings (the test menu's GAME OPTIONS), touch controls, the keyboard layouts, the interface language, the memory
 ## card in use (its progress is ProgressCard's) and the network play's address, port, input delay and UPnP (NetPlay). They are kept in
 ## `user://settings.json` apart from the game's progress. The game's own options (difficulty,
@@ -18,6 +18,7 @@ const VOLUME_STEPS := 10
 ## and port; an empty port is NetPlay.DEFAULT_PORT).
 const SCHEMA := {
 	"gameplay_fixes": [false, [false, true]],
+	"unlock_all": [false, [false, true]],
 	"memory_card": [1, [1, 2]],
 	"game_texts": ["english", ["english", "japanese"]],
 	"language": ["auto", ["auto", "en", "ja"]],
@@ -78,7 +79,7 @@ var store := SaveStore.new()
 var values: Dictionary = {}
 var usa_converted := false              ## the USA localization was converted (imported/usa)
 var texture_packs := PackedStringArray()
-## Choices of this session only (`--graphics=`, `--shading=`, `--texture-pack=`): key → value, read
+## Choices of this session only (`--graphics=`, `--shading=`, `--texture-pack=`, `--unlock`): key → value, read
 ## before the saved ones (and offered among the choices) and never saved; choosing anything for
 ## that key in the settings ends it.
 var session: Dictionary = {}
@@ -310,8 +311,9 @@ func _offered(key: String) -> Array:
 		"gameplay_fixes":
 			# The fixes are named and proven for the PlayStation's rules, the arcade's trace plays the original.
 			return [false] if Assets.arcade_only() else list
-		"memory_card":
-			return [1] if Assets.arcade_only() else list
+		"memory_card", "unlock_all":
+			# The cabinet has no memory card, and its unlocks are its own (ArcadeProgress).
+			return [list[0]] if Assets.arcade_only() else list
 		"fullscreen":
 			return list if OS.has_feature("pc") else [false]
 	return list

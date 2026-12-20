@@ -132,6 +132,60 @@ func test_game_texts_follow_the_source() -> void:
 	Settings.values["game_texts"] = saved_texts
 
 
+## Unlock all: off by default, offered by a disc's build and not by the arcade's (no memory card, its
+## unlocks its own); `--unlock` is its session choice, which any choice in the settings ends.
+func test_unlock_all_choices() -> void:
+	var saved_manifest: Dictionary = Assets.manifest
+	var saved: Variant = Settings.values.get("unlock_all")
+	expect_equal(GameSettings.sanitized({})["unlock_all"], false, "off by default")
+	Assets.manifest = saved_manifest.duplicate()
+	Assets.manifest["source"] = "jp_rev1"
+	expect_equal(Settings.choices("unlock_all"), [false, true], "a disc's build offers it")
+	Assets.manifest["source"] = AssetCatalog.ARCADE_SOURCE
+	Settings.values["unlock_all"] = true
+	expect_equal(Settings.choices("unlock_all"), [false], "the arcade's does not")
+	expect(not Settings.flag("unlock_all"), "a saved choice reads as off there")
+	Assets.manifest = saved_manifest
+	Settings.values["unlock_all"] = false
+	Settings.session["unlock_all"] = true
+	expect(Settings.flag("unlock_all"), "--unlock turns it on for the session")
+	expect_equal(Settings.values["unlock_all"], false, "the saved setting unchanged")
+	Settings.set_value("unlock_all", false)
+	expect(not Settings.session.has("unlock_all"), "turning it off in the settings ends the session's")
+	expect(not Settings.flag("unlock_all"), "off")
+	Settings.session.erase("unlock_all")
+	if saved == null:
+		Settings.values.erase("unlock_all")
+	else:
+		Settings.values["unlock_all"] = saved
+	Settings._dirty = false
+
+
+## Unlock all is saved with the settings and read back at the next start; `--unlock` is not saved.
+func test_unlock_all_is_saved() -> void:
+	var path := "user://test_settings_unlock_%d.json" % OS.get_process_id()
+	var saved_path := Settings.store.settings_path
+	var saved: Variant = Settings.values.get("unlock_all")
+	Settings.store.settings_path = path
+	Settings.values["unlock_all"] = false
+	Settings.session["unlock_all"] = true
+	Settings._dirty = true
+	Settings.save()
+	expect_equal(GameSettings.sanitized(SaveStore.load_document(path))["unlock_all"], false, "--unlock is not saved")
+	Settings.session.erase("unlock_all")
+	Settings.set_value("unlock_all", true)
+	Settings.save()
+	expect_equal(GameSettings.sanitized(SaveStore.load_document(path))["unlock_all"], true,
+		"the setting is, for the next start")
+	DirAccess.remove_absolute(path)
+	Settings.store.settings_path = saved_path
+	if saved == null:
+		Settings.values.erase("unlock_all")
+	else:
+		Settings.values["unlock_all"] = saved
+	Settings._dirty = false
+
+
 ## A choice saved by another build reads as this build's first: the arcade's build, sharing the
 ## settings file with a disc's, plays without the Gameplay fixes and with its own backdrops.
 func test_arcade_reads_its_own_choices() -> void:
